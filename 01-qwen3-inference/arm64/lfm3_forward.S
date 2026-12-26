@@ -45,6 +45,8 @@ lfm3_model_init:
     cbz     w10, .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_N_LAYERS]
     cbz     w10, .lmi_bad
+    cmp     w10, #256
+    b.hi    .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_N_HEADS]
     cbz     w10, .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_N_KV_HEADS]
