@@ -35,7 +35,7 @@ def expect_bad(name, b, timeout=20):
 def expect_no_crash(name, b, timeout=20):
     p = write_bytes(name, b)
     rc, out = run(p, timeout=timeout)
-    assert rc >= 0 and rc < 128, (name, rc, out[:200])  # no signal
+    assert rc >= 0 and rc < 128, (name, rc, out[:200])
 
 def mutate_header_fields():
     cases = []
@@ -79,25 +79,39 @@ def mutate_prefix_bytes(prefix):
         if n <= len(prefix): bad.append((f'trunc_{n}', bytearray(prefix[:n])))
     hdr = prefix[:256]
     tok = struct.unpack_from('<Q', hdr, 0x40)[0]
-    layers = struct.unpack_from('<Q', hdr, 0x50)[0]
-    for base, name in ((tok, 'tok'), (layers, 'layers')):
-        if base + 256 > len(prefix): continue
+    if tok + 256 <= len(prefix):
         for i in range(20):
             b = bytearray(prefix)
-            off = base + rnd.randrange(0, 256)
+            off = tok + rnd.randrange(0, 256)
             b[off] ^= 1 << rnd.randrange(0, 8)
-            soft.append((f'{name}flip_{i}_{off}', b))
+            soft.append((f'tokflip_{i}_{off}', b))
     if tok + 64 <= len(prefix):
         for field in range(0, 48, 8):
             b = bytearray(prefix)
             struct.pack_into('<Q', b, tok + field, 0xFFFFFFFFFFFF)
             bad.append((f'tokbad_{field}', b))
-    if layers + 128 <= len(prefix):
-        for kind in (99, 0xFFFFFFFF):
-            b = bytearray(prefix)
-            struct.pack_into('<I', b, layers, kind)
-            bad.append((f'bad_layer_kind_{kind}', b))
     return bad, soft
+
+def read_layer_cases():
+    cases = []
+    with open(GOOD, 'rb') as f:
+        hdr = bytearray(f.read(256))
+        layers = struct.unpack_from('<Q', hdr, 0x50)[0]
+        f.seek(layers)
+        layer_bytes = bytearray(f.read(256 * 1024))
+    def make_layer_file():
+        b = bytearray(hdr)
+        struct.pack_into('<Q', b, 0x50, 4096)
+        b.extend(b'\0' * (4096 - len(b)))
+        b.extend(layer_bytes)
+        return b
+    for kind in (99, 0xFFFFFFFF):
+        b = make_layer_file(); struct.pack_into('<I', b, 4096, kind)
+        cases.append((f'bad_layer_kind_{kind}', b, 'bad'))
+    cases.append(('trunc_after_layer_hdr', make_layer_file()[:4096+64], 'bad'))
+    b = make_layer_file(); b[4096+80] ^= 0xFF
+    cases.append(('layer_payload_flip', b, 'soft'))
+    return cases
 
 def main():
     assert os.path.exists(BIN), BIN
@@ -108,7 +122,12 @@ def main():
     bad2, soft = mutate_prefix_bytes(prefix)
     for name, b in bad2: expect_bad(name, b)
     for name, b in soft: expect_no_crash(name, b)
-    print('ok', len(bad) + len(bad2), 'reject', len(soft), 'no-crash')
+    layer_cases = read_layer_cases()
+    for name, b, kind in layer_cases:
+        (expect_bad if kind == 'bad' else expect_no_crash)(name, b)
+    n_bad = len(bad) + len(bad2) + sum(1 for _,_,k in layer_cases if k=='bad')
+    n_soft = len(soft) + sum(1 for _,_,k in layer_cases if k=='soft')
+    print('ok', n_bad, 'reject', n_soft, 'no-crash')
 
 if __name__ == '__main__':
     main()
