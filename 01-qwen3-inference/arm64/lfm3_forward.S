@@ -313,6 +313,11 @@ lfm3_model_init:
     add     x5, x5, x27               /* norm1 */
     add     x5, x5, x27               /* norm2 */
     add     x5, x5, x27               /* norm3 */
+    ldr     x28, [x19, #CTX_MMAP_BASE]
+    ldr     x3, [x19, #LFM3_CTX_MODEL_BYTES]
+    add     x28, x28, x3
+    cmp     x5, x28
+    b.hi    .lmi_bad
     cmp     w8, #KIND_CONV
     b.eq    .lmi_scan_conv
     /* attn: q_norm + k_norm */
@@ -1416,6 +1421,8 @@ lfm3_forward_2tok:
     mov     x4, x25
     add     x5, x21, x24
     bl      lfm3_lm_head_parallel
+.l2_bad:
+    mov     x0, #0
 .l2_skip_logits:
     ldp     x27, x28, [sp, #80]
     ldp     x25, x26, [sp, #64]
@@ -1437,6 +1444,9 @@ lfm3_forward:
     mov     x19, x1                 /* token */
     mov     x20, x2                 /* pos */
     mov     x21, x3                 /* compute_logits */
+    ldr     x9, [x22, #CTX_VOCAB_SIZE]
+    cmp     x19, x9
+    b.hs    .lf_bad
 
     /* embed row -> CTX_BUF_X */
     ldr     x23, [x22, #CTX_EMB_PTR]
@@ -1582,6 +1592,8 @@ lfm3_forward:
     add     x5, x21, x24            /* q8_scales */
     bl      lfm3_lm_head_parallel
 
+.lf_bad:
+    mov     x0, #0
 .lf_skip_logits:
     ldp     x27, x28, [sp, #80]
     ldp     x25, x26, [sp, #64]
