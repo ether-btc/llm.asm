@@ -16,7 +16,7 @@ OBJECTS += workers
 THREAD_LDFLAGS := --wrap=matmul_q8_0_range
 endif
 
-.PHONY: all test smoke
+.PHONY: all test smoke guard-smoke
 ifeq ($(PREFILL),1)
 ARM_BUILD := $(ARM_BUILD)/prefill
 ARM_ASFLAGS += --defsym PREFILL=1
@@ -57,6 +57,9 @@ test: $(ARM_BUILD)/asm-llm $(ARM_BUILD)/test_logits
 
 smoke: $(ARM_BUILD)/asm-llm
 	cd ../.. && python3 01-qwen3-inference/arm64/test_parity.py --smoke $(RUNNER) 01-qwen3-inference/arm64/$<
+
+guard-smoke: $(ARM_BUILD)/asm-llm
+	cd ../.. && python3 scripts/test_loader_guards.py
 
 ifeq ($(THREADS),1)
 .PHONY: test-threads
