@@ -255,10 +255,13 @@ cd /mnt/usb32/omp-work && git clone --depth 1 https://github.com/alesha-pro/llm.
 - Bounded benchmark: same 32-token input, QAD-Q4_0 model, `-t 4`, identical DOTPROD/THREADS/TEXT/PREFILL build flags, 8 generated tokens. Five alternating runs after one warm-up per version: 2tok `c130375` median 3184 ms (10.05 tokens/s); 4tok `3be305b` median 2654 ms (12.06 tokens/s). Prefill latency fell 16.6%; throughput rose 20.0%. Generated token IDs matched. This is a short-prompt measurement, not a long-context benchmark.
 
 ### Next priorities
-1. Add an internal-state comparison (hidden states, convolution state, KV cache) for 4tok vs 2tok on deterministic inputs after multiple blocks and 1–3-token tails; token parity is covered but buffer-level parity is not.
-2. Benchmark longer prefills at a few practical prompt lengths, alternating 2tok and 4tok runs. The measured 20% throughput gain applies only to the 32-token case.
-3. Resume the scoped loader-hardening review, fixing concrete validation gaps one at a time.
+1. Benchmark longer prefills at a few practical prompt lengths, alternating 2tok and 4tok runs. The measured 20% throughput gain applies only to the 32-token case.
+2. Resume the scoped loader-hardening review, fixing concrete validation gaps one at a time.
 
 ## 2026-12-26 4tok boundary parity
 - Compared 2tok (`c130375`) vs 4tok (`3be305b`/`a772f41` tree) generated tokens on deterministic `--tokens` prompts, `-n 8`: lengths 1,4,5,7,8,31,32,33,64,255,256,257,258,260,264 and a random 260-token prompt. All matched.
 - Covers sliding-window boundary crossing (256) end-to-end. Does not inspect internal buffers.
+
+## 2026-12-26 4tok internal-state parity
+- Compared 4tok and 2tok against sequential 1tok reference on the real model (`lfm3-1.7b-qad-q4_0.max64k.asmbin`) via a throwaway C harness linked against the asm objects. Cases: n=1,2,3,4,5,7,8,32,33 at pos 0; n=4 at pos 252,253,254,255; n=8 at pos 252,253. Conv state and KV cache bytes matched exactly in all cases.
+- BUF_X differed only when the batched path ended the sequence (expected: 4tok/2tok leave the final hidden state in lane buffers, 1tok leaves it in `CTX_BUF_X`; next token embeds over `BUF_X`). No code change.
