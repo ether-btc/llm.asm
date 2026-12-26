@@ -65,6 +65,7 @@ _start:
     match   topk_opt, .Ltopk
     match   seed_opt, .Lseed
     match   rep_opt, .Lrep
+    match   system_opt, .Lsystem
     .ifdef THREADS
     match   threads_opt, .Lthreads
     .endif
@@ -151,6 +152,14 @@ _start:
     b.hi    .Lusage
     address x8, g_rep_pen
     str     x1, [x8]
+    b       .Lnext
+.Lsystem:
+    address x8, g_system
+    ldr     x9, [x8]
+    cbnz    x9, .Lusage
+    ldr     x9, [x19, #8]
+    address x8, g_system
+    str     x9, [x8]
     b       .Lnext
 .Lcount:
     cbnz    x22, .Lusage
@@ -789,6 +798,7 @@ temp_opt:   .asciz "--temp"
 topk_opt:   .asciz "--top-k"
 seed_opt:   .asciz "--seed"
 rep_opt:    .asciz "--repeat-penalty"
+system_opt: .asciz "--system"
     .ifdef TEXT
 prompt_opt: .asciz "-p"
 raw_opt:    .asciz "--raw"
@@ -835,3 +845,5 @@ g_temp:    .quad 0          /* temperature * 100, 0=greedy */
 g_top_k:   .quad 0          /* 0=disabled */
 g_seed:    .quad 0
 g_rep_pen: .quad 0          /* repeat penalty * 100, 0=disabled */
+    .globl g_system
+g_system:  .quad 0          /* optional system prompt ptr */

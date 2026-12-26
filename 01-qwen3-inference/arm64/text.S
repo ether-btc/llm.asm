@@ -1,9 +1,8 @@
-/* Qwen3 byte BPE over the validated .asmbin tables. Like the x86
- * default, merge the lowest rank, breaking ties at the leftmost pair.
- * Scratch is the caller's bounded output array. */
+/* Qwen3/LFM3 byte BPE over the validated .asmbin tables. */
     .include "constants.inc"
     .text
     .globl text_prompt, text_write
+    .extern g_model_arch, g_system
 
 .macro adrl reg, sym
     adrp    \reg, \sym
@@ -11,113 +10,95 @@
 .endm
 
 /* x0 = context, x1 = NUL-terminated prompt, x2 = MAX_PROMPT_TOKENS
- * uint32 slots, w3 = raw. Return token count or zero on error.
- * Clobbers x0-x17 and NZCV. */
+ * uint32 slots, w3 = raw. Return token count or zero on error. */
 text_prompt:
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    str     x23, [sp, #48]
     adrl    x8, g_model_arch
     ldr     w15, [x8]                  /* arch: 0=qwen3, 1=lfm3 */
     ldr     x4, [x0, #CTX_MMAP_BASE]
-    ldr     x5, [x4, #HDR_OFF_TOKENIZER]
-    add     x4, x4, x5
+    ldr     x9, [x4, #HDR_OFF_TOKENIZER]
+    add     x4, x4, x9
     ldr     x5, [x4, #TOKH_OFF_B2T]
-    add     x5, x4, x5
+    add     x5, x4, x5                 /* b2t */
     ldr     x6, [x4, #TOKH_OFF_HT]
-    add     x6, x4, x6
-    ldr     x0, [x0, #CTX_VOCAB_SIZE]
+    add     x6, x4, x6                 /* ht */
+    ldr     x19, [x0, #CTX_VOCAB_SIZE] /* vocab */
+    mov     x20, x1                    /* user text */
+    mov     x21, x2                    /* out cursor */
+    mov     w22, w3                    /* raw flag */
+    mov     x23, xzr                   /* total tokens */
+
+    cbnz    w22, .Lraw_encode
+
+    /* optional LFM3 system prompt */
+    cbz     w15, .Lno_sys
+    adrl    x8, g_system
+    ldr     x8, [x8]
+    cbz     x8, .Lno_sys
+    /* emit <|im_start|>system\n */
+    adr     x9, Llfm3_system
+    ldp     w10, w11, [x9]
+    ldr     w12, [x9, #8]
+    stp     w10, w11, [x21]
+    str     w12, [x21, #8]
+    add     x21, x21, #12
+    add     x23, x23, #3
+    /* encode system */
+    mov     x0, x19
+    mov     x1, x8
+    mov     x2, x21
     mov     x7, #MAX_PROMPT_TOKENS
-    cbnz    w3, .Lbpe_init
+    sub     x7, x7, x23
+    sub     x7, x7, #16
+    bl      bpe_encode
+    cbz     x0, .Lbpe_fail
+    add     x21, x21, x0, lsl #2
+    add     x23, x23, x0
+    /* emit <|im_end|>\n */
+    adr     x9, Llfm3_im_end
+    ldp     w10, w11, [x9]
+    stp     w10, w11, [x21]
+    add     x21, x21, #8
+    add     x23, x23, #2
+
+.Lno_sys:
     cbnz    w15, .Llfm3_prompt
     /* Qwen3: <|im_start|>user\n */
-    sub     x7, x7, #12
     adr     x8, Luser
     ldp     w9, w10, [x8]
     ldr     w11, [x8, #8]
-    stp     w9, w10, [x2]
-    str     w11, [x2, #8]
-    add     x2, x2, #12
-    b       .Lbpe_init
+    stp     w9, w10, [x21]
+    str     w11, [x21, #8]
+    add     x21, x21, #12
+    add     x23, x23, #3
+    b       .Ldo_encode
 .Llfm3_prompt:
     /* LFM3: <|im_start|>user\n */
-    sub     x7, x7, #12                /* reserve room for tail */
     adr     x8, Llfm3_user
     ldp     w9, w10, [x8]
     ldr     w11, [x8, #8]
-    stp     w9, w10, [x2]
-    str     w11, [x2, #8]
-    add     x2, x2, #12
-.Lbpe_init:
-    mov     x4, xzr
-.Lbpe_byte:
-    ldrb    w8, [x1], #1
-    cbz     w8, .Lbpe_ready
-    cmp     x4, x7
-    b.hs    .Lbpe_fail
-    ldr     w9, [x5, x8, lsl #2]
-    cmp     x9, x0
-    b.hs    .Lbpe_fail
-    str     w9, [x2, x4, lsl #2]
-    add     x4, x4, #1
-    b       .Lbpe_byte
-.Lbpe_ready:
-    cbz     x4, .Lbpe_fail
-    ldr     x5, Lfib
-.Lbpe_pass:
-    mov     w7, #-1                     /* best rank */
-    mov     x8, #1                      /* right index */
-.Lbpe_scan:
-    cmp     x8, x4
-    b.hs    .Lbpe_apply
-    add     x9, x2, x8, lsl #2
-    ldur    w10, [x9, #-4]
-    ldr     w11, [x9]
-    orr     x10, x11, x10, lsl #32
-    mul     x11, x10, x5
-    lsr     x11, x11, #45
-    mov     w12, #128                   /* exporter MAX_MERGE_PROBES */
-.Lbpe_probe:
-    add     x13, x6, x11, lsl #4
-    ldr     w14, [x13, #12]
-    cmn     w14, #1
-    b.eq    .Lbpe_next
-    ldr     x15, [x13]
-    cmp     x15, x10
-    b.eq    .Lbpe_hit
-    add     x11, x11, #1
-    and     x11, x11, #MODEL_HT_MASK
-    subs    w12, w12, #1
-    b.ne    .Lbpe_probe
-    b       .Lbpe_next
-.Lbpe_hit:
-    cmp     w14, w7
-    b.hs    .Lbpe_next
-    mov     w7, w14
-    mov     x16, x8
-    ldr     w17, [x13, #8]
-.Lbpe_next:
-    add     x8, x8, #1
-    b       .Lbpe_scan
-.Lbpe_apply:
-    cmn     w7, #1
-    b.eq    .Lbpe_done
-    cmp     x17, x0
-    b.hs    .Lbpe_fail
-    add     x9, x2, x16, lsl #2
-    stur    w17, [x9, #-4]
-    sub     x4, x4, #1
-.Lbpe_shift:
-    cmp     x16, x4
-    b.hs    .Lbpe_pass
-    ldr     w10, [x9, #4]
-    str     w10, [x9], #4
-    add     x16, x16, #1
-    b       .Lbpe_shift
-.Lbpe_done:
-    mov     x0, x4
-    cbnz    w3, .Lbpe_ret
-    add     x2, x2, x4, lsl #2
-    adrl    x8, g_model_arch
-    ldr     w8, [x8]
-    cbnz    w8, .Llfm3_tail
+    stp     w9, w10, [x21]
+    str     w11, [x21, #8]
+    add     x21, x21, #12
+    add     x23, x23, #3
+.Ldo_encode:
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x21
+    mov     x7, #MAX_PROMPT_TOKENS
+    sub     x7, x7, x23
+    sub     x7, x7, #12
+    bl      bpe_encode
+    cbz     x0, .Lbpe_fail
+    mov     x4, x0
+    add     x21, x21, x4, lsl #2
+    add     x23, x23, x4
+    /* tail */
+    cbnz    w15, .Llfm3_tail
     adr     x8, Lassistant
     mov     w9, #9
     b       .Lbpe_tail
@@ -126,24 +107,98 @@ text_prompt:
     mov     w9, #5
 .Lbpe_tail:
     ldr     w10, [x8], #4
-    str     w10, [x2], #4
+    str     w10, [x21], #4
+    add     x23, x23, #1
     subs    w9, w9, #1
     b.ne    .Lbpe_tail
-    adrl    x8, g_model_arch
-    ldr     w8, [x8]
-    cbnz    w8, 1f
-    add     x0, x0, #12
+    mov     x0, x23
     b       .Lbpe_ret
-1:  add     x0, x0, #8
-.Lbpe_ret:
-    ret
+
+.Lraw_encode:
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x21
+    mov     x7, #MAX_PROMPT_TOKENS
+    bl      bpe_encode
+    b       .Lbpe_ret
+
 .Lbpe_fail:
+    mov     x0, xzr
+.Lbpe_ret:
+    ldr     x23, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+
+/* bpe_encode: encode NUL-terminated string at x1 into x2 (uint32 tokens).
+ * x0=vocab_size, x5=b2t, x6=ht, x7=max_tokens. Returns count in x0.
+ * Clobbers x1,x3,x4,x7-x17. Preserves x5,x6. */
+bpe_encode:
+    mov     x4, xzr
+1:  ldrb    w8, [x1], #1
+    cbz     w8, 2f
+    cmp     x4, x7
+    b.hs    .Lbe_fail
+    ldr     w9, [x5, x8, lsl #2]
+    cmp     w9, w0
+    b.hs    .Lbe_fail
+    str     w9, [x2, x4, lsl #2]
+    add     x4, x4, #1
+    b       1b
+2:  cbz     x4, .Lbe_fail
+    ldr     x3, Lfib
+3:  mov     w7, #-1
+    mov     x8, #1
+4:  cmp     x8, x4
+    b.hs    7f
+    add     x9, x2, x8, lsl #2
+    ldur    w10, [x9, #-4]
+    ldr     w11, [x9]
+    orr     x10, x11, x10, lsl #32
+    mul     x11, x10, x3
+    lsr     x11, x11, #45
+    mov     w12, #128
+5:  add     x13, x6, x11, lsl #4
+    ldr     w14, [x13, #12]
+    cmn     w14, #1
+    b.eq    6f
+    ldr     x15, [x13]
+    cmp     x15, x10
+    b.eq    8f
+    add     x11, x11, #1
+    and     x11, x11, #MODEL_HT_MASK
+    subs    w12, w12, #1
+    b.ne    5b
+    b       6f
+8:  cmp     w14, w7
+    b.hs    6f
+    mov     w7, w14
+    mov     x16, x8
+    ldr     w17, [x13, #8]
+6:  add     x8, x8, #1
+    b       4b
+7:  cmn     w7, #1
+    b.eq    9f
+    cmp     w17, w0
+    b.hs    .Lbe_fail
+    add     x9, x2, x16, lsl #2
+    stur    w17, [x9, #-4]
+    sub     x4, x4, #1
+10: cmp     x16, x4
+    b.hs    3b
+    ldr     w10, [x9, #4]
+    str     w10, [x9], #4
+    add     x16, x16, #1
+    b       10b
+9:  mov     x0, x4
+    ret
+.Lbe_fail:
     mov     x0, xzr
     ret
 
 /* x0 = context, x1 = token ID. Write the model's original bytes,
- * including partial UTF-8 sequences, to stdout. Return 0 or an error.
- * Clobbers caller-saved registers as sys_write_all does. */
+ * including partial UTF-8 sequences, to stdout. Return 0 or an error. */
 text_write:
     ldr     x3, [x0, #CTX_MMAP_BASE]
     ldr     x4, [x3, #HDR_OFF_TOKENIZER]
@@ -163,6 +218,10 @@ Lfib:       .quad 0x9E3779B97F4A7C15
 Luser:      .long 151644, 872, 198
 /* <|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n */
 Lassistant: .long 151645, 198, 151644, 77091, 198, 151667, 271, 151668, 271
+/* LFM3: <|im_start|>system\n */
+Llfm3_system: .long 124899, 1897, 207
+/* LFM3: <|im_end|>\n */
+Llfm3_im_end: .long 124900, 207
 /* LFM3: <|im_start|>user\n */
 Llfm3_user: .long 124899, 5922, 207
 /* LFM3: <|im_end|>\n<|im_start|>assistant\n */
