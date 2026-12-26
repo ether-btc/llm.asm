@@ -355,6 +355,11 @@ decode:
     movk    x8, #0x2, lsl #16
     cmp     x27, x8
     b.eq    .Ldone
+    /* stop on think block close: LFM3=124902 (</think>) */
+    movz    x8, #0xE7E6
+    movk    x8, #0x1, lsl #16
+    cmp     x27, x8
+    b.eq    .Ldone
     .ifdef TEXT
     cbz     x28, .Lids
     mov     x0, x20
