@@ -22,8 +22,9 @@ text_prompt:
     ldr     x4, [x0, #CTX_MMAP_BASE]
     ldr     x8, [x0, #CTX_MMAP_SIZE]
     ldr     x9, [x4, #HDR_OFF_TOKENIZER]
-    cmp     x9, x8
-    b.hs    .Lbpe_fail
+    add     x10, x9, #64
+    cmp     x10, x8
+    b.hi    .Lbpe_fail
     add     x4, x4, x9
     ldr     x5, [x4, #TOKH_OFF_B2T]
     cmp     x5, x8
@@ -191,8 +192,9 @@ text_chat_turn:
     ldr     x4, [x19, #CTX_MMAP_BASE]
     ldr     x8, [x19, #CTX_MMAP_SIZE]
     ldr     x9, [x4, #HDR_OFF_TOKENIZER]
-    cmp     x9, x8
-    b.hs    .Lct_fail
+    add     x10, x9, #64
+    cmp     x10, x8
+    b.hi    .Lct_fail
     add     x4, x4, x9
     ldr     x5, [x4, #TOKH_OFF_B2T]
     cmp     x5, x8
@@ -344,8 +346,9 @@ text_write:
     ldr     x3, [x0, #CTX_MMAP_BASE]
     ldr     x9, [x0, #CTX_MMAP_SIZE]
     ldr     x4, [x3, #HDR_OFF_TOKENIZER]
-    cmp     x4, x9
-    b.hs    .Ltw_bad
+    add     x10, x4, #64
+    cmp     x10, x9
+    b.hi    .Ltw_bad
     add     x3, x3, x4
     ldp     x4, x5, [x3, #TOKH_OFF_OFFSETS]
     cmp     x4, x9
