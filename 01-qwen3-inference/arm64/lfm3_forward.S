@@ -182,9 +182,10 @@ lfm3_model_init:
     ldr     x9, [x20, #LFM3_HDR_OFF_TOKENIZER]
     add     x23, x20, x9
     /* tokenizer table ranges (relative to tok header) */
+    sub     x28, x21, x9             /* max tok-relative end */
     ldr     x10, [x23, #LFM3_TOKH_B2T]
     add     x11, x10, #1024
-    cmp     x11, x21
+    cmp     x11, x28
     b.hi    .lmi_bad
     ldr     x10, [x23, #LFM3_TOKH_OFFSETS]
     ldr     x12, [x19, #CTX_VOCAB_SIZE]
@@ -192,15 +193,16 @@ lfm3_model_init:
     lsl     x12, x12, #2
     adds    x11, x10, x12
     b.cs    .lmi_bad
-    cmp     x11, x21
+    cmp     x11, x28
     b.hi    .lmi_bad
     /* string pool end: bytes_off + offsets[vocab] */
     ldr     x12, [x23, #LFM3_TOKH_BYTES]
     ldr     x14, [x19, #CTX_VOCAB_SIZE]
     add     x13, x23, x10
     ldr     w14, [x13, x14, lsl #2]
-    add     x11, x12, x14
-    cmp     x11, x21
+    adds    x11, x12, x14
+    b.cs    .lmi_bad
+    cmp     x11, x28
     b.hi    .lmi_bad
     ldr     x13, [x19, #CTX_N_LAYERS]
     ldr     x14, [x19, #CTX_N_HEADS]
@@ -209,11 +211,11 @@ lfm3_model_init:
     lsl     x12, x12, #23            /* 2^19 * 16 bytes */
     adds    x11, x10, x12
     b.cs    .lmi_bad
-    cmp     x11, x21
+    cmp     x11, x28
     b.hi    .lmi_bad
     ldr     x10, [x23, #LFM3_TOKH_CLS]
     add     x11, x10, #32768
-    cmp     x11, x21
+    cmp     x11, x28
     b.hi    .lmi_bad
     add     x10, x23, x10
     str     x10, [x19, #LFM3_CTX_TOK_CLS]
@@ -222,7 +224,7 @@ lfm3_model_init:
     lsl     x12, x12, #20            /* 2^18 * 4 bytes */
     adds    x11, x10, x12
     b.cs    .lmi_bad
-    cmp     x11, x21
+    cmp     x11, x28
     b.hi    .lmi_bad
     add     x10, x23, x10
     str     x10, [x19, #LFM3_CTX_TOK_VT]
