@@ -823,6 +823,12 @@ decimal:
     cbnz    x1, .Lreport
     address x1, load_error
     b       .Lreport
+.Lmodel_error:
+    address x1, g_model_err
+    ldr     x1, [x1]
+    cbnz    x1, .Lreport
+    address x1, load_error
+    b       .Lreport
 .Lbounds:
     address x1, bounds
     b       .Lreport

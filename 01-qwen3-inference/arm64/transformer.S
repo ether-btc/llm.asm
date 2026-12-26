@@ -863,6 +863,9 @@ transformer_forward:
     ldr     w4, [x19, x10, lsl #2]      /* tok1 */
     adrl    x0, g_ctx
     bl      lfm3_forward_2tok
+    adrl    x9, g_model_err
+    ldr     x9, [x9]
+    cbnz    x9, .lf3_prefill_done
     add     x23, x23, #2
     b       .lf3_prefill
 .lf3_prefill_1:
@@ -875,6 +878,9 @@ transformer_forward:
     and     w9, w9, w21
     mov     x3, x9
     bl      lfm3_forward
+    adrl    x9, g_model_err
+    ldr     x9, [x9]
+    cbnz    x9, .lf3_prefill_done
     add     x23, x23, #1
     b       .lf3_prefill
 .lf3_prefill_done:
@@ -888,7 +894,11 @@ transformer_forward:
     mov     x2, x1
     mov     x1, x0
     adrl    x0, g_ctx
-    b       lfm3_forward
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    bl      lfm3_forward
+    ldp     x29, x30, [sp], #16
+    ret
     .endif
 .tf_qwen3:
     stp     x19, x20, [sp, #-TF_FRAME]!
