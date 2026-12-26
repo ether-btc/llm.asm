@@ -205,6 +205,12 @@ decode:
     b       .Lreport
 .Lready:
     .endif
+    mrs     x0, cntvct_el0
+    address x1, time_t0
+    str     x0, [x1]
+    mrs     x0, cntfrq_el0
+    address x1, time_freq
+    str     x0, [x1]
     mov     x25, xzr                    /* position */
 .Lprefill:
     .ifdef PREFILL
@@ -225,6 +231,9 @@ decode:
     bl      transformer_forward
     cmp     x25, x23
     b.lo    .Lprefill
+    mrs     x0, cntvct_el0
+    address x1, time_t1
+    str     x0, [x1]
     .ifdef TEXT
     cbnz    x28, .Lgenerated
     .endif
@@ -288,15 +297,58 @@ decode:
     add     x25, x25, #1
     b       .Lpredict
 .Ldone:
+    mrs     x0, cntvct_el0
+    address x1, time_t2
+    str     x0, [x1]
+    /* print timing to stderr */
     mov     x0, #2
-    .ifdef TEXT
-    cbz     x28, .Lnewline
-    mov     x0, #1
-.Lnewline:
-    .endif
     address x1, newline
     bl      write_cstr
-    cbnz    x0, .Lio
+    mov     x0, #2
+    address x1, prefill_ms_lbl
+    bl      write_cstr
+    address x1, time_t1
+    ldr     x2, [x1]
+    address x1, time_t0
+    ldr     x3, [x1]
+    sub     x2, x2, x3
+    mov     x3, #1000
+    mul     x2, x2, x3
+    address x1, time_freq
+    ldr     x3, [x1]
+    udiv    x1, x2, x3
+    mov     x0, #2
+    bl      write_u64
+    mov     x0, #2
+    address x1, decode_ms_lbl
+    bl      write_cstr
+    address x1, time_t2
+    ldr     x2, [x1]
+    address x1, time_t1
+    ldr     x3, [x1]
+    sub     x2, x2, x3
+    mov     x3, #1000
+    mul     x2, x2, x3
+    address x1, time_freq
+    ldr     x3, [x1]
+    udiv    x1, x2, x3
+    mov     x0, #2
+    bl      write_u64
+    mov     x0, #2
+    address x1, decode_tok_lbl
+    bl      write_cstr
+    mov     x0, #2
+    mov     x1, x26
+    bl      write_u64
+    mov     x0, #2
+    address x1, prompt_tok_lbl
+    bl      write_cstr
+    mov     x0, #2
+    mov     x1, x23
+    bl      write_u64
+    mov     x0, #2
+    address x1, newline
+    bl      write_cstr
     bl      model_free
     mov     x0, xzr
     b       .Lexit
@@ -367,6 +419,11 @@ raw_opt:    .asciz "--raw"
 prefix:     .asciz "GEN_TOKENS:"
 comma:      .asciz ","
 newline:    .asciz "\n"
+prefill_ms_lbl: .asciz "PREFILL_MS:"
+decode_ms_lbl:  .asciz " DECODE_MS:"
+decode_tok_lbl: .asciz " DECODE_TOKENS:"
+prompt_tok_lbl: .asciz " PROMPT_TOKENS:"
+
     .ifdef BAREMETAL
 usage:      .asciz "error: invalid token CSV or generation count\n"
     .else
@@ -391,3 +448,8 @@ load_error: .asciz "error: failed to load .asmbin model\n"
     .balign 16
 prompt:
     .space MAX_PROMPT_TOKENS * 4
+    .balign 8
+time_t0: .quad 0
+time_t1: .quad 0
+time_t2: .quad 0
+time_freq: .quad 0
