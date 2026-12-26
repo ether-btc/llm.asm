@@ -690,8 +690,10 @@ decode:
     address x1, chat_in
     address x8, g_model_arch
     ldr     w3, [x8]
+    mov     x4, #MAX_PROMPT_TOKENS
+    sub     x4, x4, x9                /* remaining capacity */
     bl      text_chat_turn
-    cbz     x0, .Lchat_done
+    cbz     x0, .Lchat_ctx_full
     /* x0 = new token count */
     add     x10, x23, x26             /* buffer end */
     add     x11, x10, x0              /* new total */
