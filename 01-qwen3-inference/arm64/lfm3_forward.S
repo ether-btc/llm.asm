@@ -166,14 +166,39 @@ lfm3_model_init:
     str     x11, [x19, #LFM3_CTX_COS_NEAR]
     ldr     x9, [x20, #LFM3_HDR_OFF_TOKENIZER]
     add     x23, x20, x9
+    /* tokenizer table ranges (relative to tok header) */
+    ldr     x10, [x23, #LFM3_TOKH_B2T]
+    add     x11, x10, #1024
+    cmp     x11, x21
+    b.hi    .lmi_bad
+    ldr     x10, [x23, #LFM3_TOKH_OFFSETS]
+    ldr     x12, [x19, #CTX_VOCAB_SIZE]
+    add     x12, x12, #1
+    lsl     x12, x12, #2
+    adds    x11, x10, x12
+    b.cs    .lmi_bad
+    cmp     x11, x21
+    b.hi    .lmi_bad
+    ldr     x10, [x23, #LFM3_TOKH_HT]
+    mov     x12, #1
+    lsl     x12, x12, #23            /* 2^19 * 16 bytes */
+    adds    x11, x10, x12
+    b.cs    .lmi_bad
+    cmp     x11, x21
+    b.hi    .lmi_bad
     ldr     x10, [x23, #LFM3_TOKH_CLS]
-    cmp     x10, x21
-    b.hs    .lmi_bad
+    add     x11, x10, #32768
+    cmp     x11, x21
+    b.hi    .lmi_bad
     add     x10, x23, x10
     str     x10, [x19, #LFM3_CTX_TOK_CLS]
     ldr     x10, [x23, #LFM3_TOKH_VT]
-    cmp     x10, x21
-    b.hs    .lmi_bad
+    mov     x12, #1
+    lsl     x12, x12, #20            /* 2^18 * 4 bytes */
+    adds    x11, x10, x12
+    b.cs    .lmi_bad
+    cmp     x11, x21
+    b.hi    .lmi_bad
     add     x10, x23, x10
     str     x10, [x19, #LFM3_CTX_TOK_VT]
     /* arena: fixed buffers + per-layer KV/conv/meta (scan layer kinds) */
