@@ -653,6 +653,10 @@ decode:
     ldr     x23, [x8]
     mov     x25, xzr
     mov     x26, xzr
+    address x8, g_in_think
+    str     xzr, [x8]
+    address x8, g_think_count
+    str     xzr, [x8]
     address x20, g_ctx
     ldr     x24, [x20, #CTX_VOCAB_SIZE]
     /* re-prefill initial prompt */
@@ -730,13 +734,17 @@ decode:
     sub     x12, x12, #64
     cmp     x11, x12
     b.hs    .Lchat_ctx_full
+    address x20, g_ctx
+    ldr     x12, [x20, #CTX_MAX_SEQ]
+    sub     x12, x12, #1
+    cmp     x11, x12
+    b.hs    .Lchat_ctx_full
     mov     x23, x11
     mov     x26, xzr                  /* reset gen count */
     address x8, g_in_think
     str     xzr, [x8]
     address x8, g_think_count
     str     xzr, [x8]
-    address x20, g_ctx
     ldr     x24, [x20, #CTX_VOCAB_SIZE]
     /* reset per-turn timers/stats */
     mrs     x0, cntvct_el0

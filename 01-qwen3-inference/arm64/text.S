@@ -210,9 +210,8 @@ text_chat_turn:
     mov     x1, x20
     mov     x2, x21
     sub     x7, x24, x23
-    sub     x7, x7, #16                /* reserve tail */
-    cmp     x7, #1
-    b.lt    .Lct_fail
+    subs    x7, x7, #16                /* reserve tail */
+    b.ls    .Lct_fail
     bl      bpe_encode
     cbz     x0, .Lct_fail
     add     x21, x21, x0, lsl #2
