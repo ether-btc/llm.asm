@@ -649,19 +649,17 @@ lfm3_forward:
     /* row bytes: dim + dim/16 + dim/128 */
     add     x28, x24, x24, lsr #4
     add     x28, x28, x24, lsr #7
-    mov     x19, #0
-.lf_vocab:
-    cmp     x19, x25
-    b.hs    .lf_skip_logits
-    mul     x9, x19, x28
-    add     x0, x23, x9
-    mov     x1, x21
-    add     x2, x21, x24
-    mov     x3, x24
-    bl      dot_q6k_q8k256
-    str     s0, [x26, x19, lsl #2]
-    add     x19, x19, #1
-    b       .lf_vocab
+    adrp    x9, lfm3_lm_row_bytes
+    add     x9, x9, :lo12:lfm3_lm_row_bytes
+    str     x28, [x9]
+    /* parallel lm_head */
+    mov     x0, x23                 /* emb_ptr */
+    mov     x1, x21                 /* q8_ptr */
+    mov     x2, x26                 /* logits_ptr */
+    mov     x3, x24                 /* dim */
+    mov     x4, x25                 /* vocab_size */
+    add     x5, x21, x24            /* q8_scales */
+    bl      lfm3_lm_head_parallel
 
 .lf_skip_logits:
     ldp     x27, x28, [sp, #80]
@@ -1521,6 +1519,151 @@ dot_q6k_q8k256:
 .dq8_done:
     ret
 
+/* lfm3_lm_head_parallel(emb_ptr, q8_ptr, logits_ptr, dim, vocab_size, q8_scales)
+ * x0=emb_ptr x1=q8_ptr x2=logits_ptr x3=dim x4=vocab_size x5=q8_scales
+ * Uses worker_count/worker_slots if available.
+ */
+    .globl lfm3_lm_head_parallel
+lfm3_lm_head_parallel:
+    adrp    x7, worker_count
+    add     x7, x7, :lo12:worker_count
+    ldr     x7, [x7]
+    cbz     x7, .lhp_serial
+    /* rows per worker */
+    mov     x9, x4
+    add     x10, x7, #1
+    udiv    x9, x9, x10
+    cmp     x9, #64
+    b.lo    .lhp_serial
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    /* save args */
+    mov     x19, x0
+    mov     x20, x1
+    mov     x21, x2
+    mov     x22, x3
+    mov     x23, x5                 /* q8_scales */
+    mov     x24, x4                 /* vocab_size */
+    adrp    x10, worker_slots
+    add     x10, x10, :lo12:worker_slots
+    adrp    x11, lfm3_lm_head_range
+    add     x11, x11, :lo12:lfm3_lm_head_range
+    mov     x12, #0                 /* first */
+    mov     x6, x23                 /* arg6 = q8_scales */
+    mov     x14, x7                 /* worker count */
+.lhp_publish:
+    add     x13, x12, x9            /* end */
+    stp     x19, x20, [x10, #8]
+    stp     x21, x22, [x10, #24]
+    stp     x12, x13, [x10, #40]
+    stp     x23, xzr, [x10, #56]    /* arg6=q8_scales, arg7=0 */
+    str     x11, [x10, #72]         /* fn */
+    mov     x12, x13
+    mov     w15, #1
+.lhp_exchange:
+    ldaxr   w16, [x10]
+    stlxr   w17, w15, [x10]
+    cbnz    w17, .lhp_exchange
+    cmp     w16, #2
+    b.ne    .lhp_next
+    mov     x0, x10
+    mov     x1, #129                /* FUTEX_WAKE_PRIVATE */
+    mov     x2, #1
+    mov     x8, #98                 /* SYS_futex */
+    svc     #0
+.lhp_next:
+    add     x10, x10, #128
+    subs    x14, x14, #1
+    b.ne    .lhp_publish
+    /* main thread does remainder */
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x21
+    mov     x3, x22
+    mov     x4, x12
+    mov     x5, x24
+    mov     x6, x23
+    bl      lfm3_lm_head_range
+    /* join */
+    adrp    x10, worker_slots
+    add     x10, x10, :lo12:worker_slots
+    adrp    x7, worker_count
+    add     x7, x7, :lo12:worker_count
+    ldr     x7, [x7]
+    add     x10, x10, x7, lsl #7    /* end = slots + count*128 */
+.lhp_join:
+    sub     x10, x10, #128
+    mov     w14, #4096
+.lhp_poll:
+    ldar    w15, [x10]
+    cmp     w15, #1
+    b.ne    .lhp_joined
+    subs    w14, w14, #1
+    b.ne    .lhp_poll
+    mov     x8, #124                /* SYS_sched_yield */
+    svc     #0
+    mov     w14, #4096
+    b       .lhp_poll
+.lhp_joined:
+    adrp    x9, worker_slots
+    add     x9, x9, :lo12:worker_slots
+    cmp     x10, x9
+    b.ne    .lhp_join
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+.lhp_serial:
+    mov     x6, x5                  /* q8_scales */
+    mov     x5, x4                  /* end=vocab_size */
+    mov     x4, #0                  /* first */
+    b       lfm3_lm_head_range
+
+/* lfm3_lm_head_range(emb_ptr, q8_ptr, logits_ptr, dim, first, end, q8_scales)
+ * x0=emb_ptr x1=q8_ptr x2=logits_ptr x3=dim x4=first x5=end x6=q8_scales
+ * row_bytes loaded from global lfm3_lm_row_bytes.
+ */
+    .globl lfm3_lm_head_range
+lfm3_lm_head_range:
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    mov     x19, x0                 /* emb */
+    mov     x20, x1                 /* q8 */
+    mov     x21, x6                 /* q8 scales */
+    mov     x22, x2                 /* logits */
+    mov     x23, x3                 /* dim */
+    adrp    x9, lfm3_lm_row_bytes
+    add     x9, x9, :lo12:lfm3_lm_row_bytes
+    ldr     x24, [x9]               /* row_bytes */
+    /* x4=first, x5=end */
+.lhr_loop:
+    cmp     x4, x5
+    b.hs    .lhr_done
+    mul     x9, x4, x24
+    add     x0, x19, x9
+    mov     x1, x20
+    mov     x2, x21
+    mov     x3, x23
+    stp     x4, x5, [sp, #-16]!
+    bl      dot_q6k_q8k256
+    ldp     x4, x5, [sp], #16
+    str     s0, [x22, x4, lsl #2]
+    add     x4, x4, #1
+    b       .lhr_loop
+.lhr_done:
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+
 /* dot_q6k_xb: dot(dequant_q6k(row), xb_f32) -> s0.
  * Linear Q6_K layout, fused (no temp buffer). NEON 16-wide inner loop.
  * x0=row ptr, x1=xb f32[dim], x2=dim (multiple of 256)
@@ -1606,6 +1749,7 @@ lfm3_oom:
     .balign 8
     .bss
     .balign 8
+lfm3_lm_row_bytes: .quad 0
     .globl g_model_arch
 g_model_arch:
     .quad 0

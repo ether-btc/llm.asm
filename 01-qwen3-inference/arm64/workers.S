@@ -16,7 +16,10 @@
 
     .bss
     .balign 128
+    .global worker_count, worker_slots
+worker_count:
 count:  .skip 128
+worker_slots:
 slots:  .skip SLOT * (MAX_THREADS - 1)
 
     .text
@@ -104,8 +107,9 @@ start_workers:
     ldp     x0, x1, [x19, #8]
     ldp     x2, x3, [x19, #24]
     ldp     x4, x5, [x19, #40]
-    ldr     x6, [x19, #56]
-    bl      __real_matmul_q8_0_range
+    ldp     x6, x7, [x19, #56]        /* x6=arg6, x7=arg7 */
+    ldr     x8, [x19, #72]            /* fn */
+    blr     x8
     stlr    wzr, [x19]
     b       .Lidle
 
@@ -128,12 +132,15 @@ __wrap_matmul_q8_0_range:
     stp     x0, x1, [sp, #16]
     stp     x2, x3, [sp, #32]
     adr     x19, slots
+    adr     x11, __real_matmul_q8_0_range
+    mov     x12, xzr                    /* arg7 unused */
 .Lpublish:
     add     x10, x4, x9
     stp     x0, x1, [x19, #8]
     stp     x2, x3, [x19, #24]
     stp     x4, x10, [x19, #40]
-    str     x6, [x19, #56]
+    stp     x6, x12, [x19, #56]        /* arg6, arg7 */
+    str     x11, [x19, #72]            /* fn */
     mov     x4, x10
     mov     w10, #1
 .Lexchange:
