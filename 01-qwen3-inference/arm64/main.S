@@ -61,6 +61,9 @@ _start:
     match   prompt_opt, .Lprompt
     .endif
     match   count_opt, .Lcount
+    match   temp_opt, .Ltemp
+    match   topk_opt, .Ltopk
+    match   seed_opt, .Lseed
     .ifdef THREADS
     match   threads_opt, .Lthreads
     .endif
@@ -98,6 +101,41 @@ _start:
 .Ltokens:
     cbnz    x21, .Lusage
     ldr     x21, [x19, #8]
+    b       .Lnext
+.Ltemp:
+    address x8, g_temp
+    ldr     x9, [x8]
+    cbnz    x9, .Lusage
+    ldr     x0, [x19, #8]
+    bl      decimal
+    cbnz    w2, .Lusage
+    /* 0 = greedy, 1..200 = 0.01..2.00 */
+    cmp     x1, #200
+    b.hi    .Lusage
+    address x8, g_temp
+    str     x1, [x8]
+    b       .Lnext
+.Ltopk:
+    address x8, g_top_k
+    ldr     x9, [x8]
+    cbnz    x9, .Lusage
+    ldr     x0, [x19, #8]
+    bl      decimal
+    cbnz    w2, .Lusage
+    cbz     x1, .Lusage
+    address x8, g_top_k
+    str     x1, [x8]
+    b       .Lnext
+.Lseed:
+    address x8, g_seed
+    ldr     x9, [x8]
+    cbnz    x9, .Lusage
+    ldr     x0, [x19, #8]
+    bl      decimal
+    cbnz    w2, .Lusage
+    cbz     x1, .Lusage
+    address x8, g_seed
+    str     x1, [x8]
     b       .Lnext
 .Lcount:
     cbnz    x22, .Lusage
@@ -250,10 +288,18 @@ decode:
     mov     x1, x24
     .ifdef DARWIN_TEST_LOGITS
     bl      __wrap_argmax_f32
-    .else
-    bl      argmax_f32
-    .endif
     mov     x27, x0
+    .else
+    address x8, g_temp
+    ldr     x9, [x8]
+    cbz     x9, .Lgreedy_tok
+    bl      sample_token
+    b       .Lhave_tok
+.Lgreedy_tok:
+    bl      argmax_f32
+.Lhave_tok:
+    mov     x27, x0
+    .endif
     ldr     x8, [x20, #CTX_EOS_1]
     cmp     x27, x8
     b.eq    .Ldone
@@ -381,6 +427,250 @@ decimal:
 .Lbounds:
     address x1, bounds
     b       .Lreport
+/* sample_token(logits=x0, vocab=x1) -> x0 token id
+ * Uses g_temp (hundredths), g_top_k, g_seed. Greedy if temp==0.
+ */
+sample_token:
+    stp     x29, x30, [sp, #-176]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    stp     d8, d9, [sp, #80]
+    stp     d10, d11, [sp, #96]
+    stp     d12, d13, [sp, #112]
+    stp     d14, d15, [sp, #128]
+    mov     x19, x0                 /* logits */
+    mov     x20, x1                 /* vocab */
+    address x8, g_temp
+    ldr     x21, [x8]               /* temp*100 */
+    cbz     x21, .samp_argmax
+
+    /* find max for numerical stability */
+    ldr     s8, [x19]
+    mov     x22, #1
+.samp_max:
+    cmp     x22, x20
+    b.hs    .samp_max_done
+    lsl     x9, x22, #2
+    ldr     s0, [x19, x9]
+    fcmp    s0, s8
+    b.le    1f
+    fmov    s8, s0
+1:  add     x22, x22, #1
+    b       .samp_max
+.samp_max_done:
+
+    /* top-k threshold: find kth largest (simple k-pass) */
+    address x8, g_top_k
+    ldr     x23, [x8]               /* k */
+    fmov    s14, s8                 /* threshold = max */
+    cbz     x23, .samp_no_topk
+    cmp     x23, #1
+    b.ls    .samp_no_topk
+    /* clamp k */
+    cmp     x23, x20
+    b.lo    2f
+    mov     x23, x20
+2:  /* find kth largest by repeated max-below-threshold */
+    fmov    s14, s8                 /* current threshold */
+    mov     x24, #1                 /* found count */
+.samp_topk_outer:
+    cmp     x24, x23
+    b.hs    .samp_no_topk
+    /* find max < s14 */
+    mov     x22, #0
+    movi    v15.4s, #0
+    fmov    s15, wzr
+    /* init s15 to -inf */
+    mov     w9, #0xFF800000         /* -inf */
+    fmov    s15, w9
+    mov     x26, #0                 /* found any */
+.samp_topk_scan:
+    cmp     x22, x20
+    b.hs    .samp_topk_scan_done
+    lsl     x9, x22, #2
+    ldr     s0, [x19, x9]
+    fcmp    s0, s14
+    b.ge    3f
+    fcmp    s0, s15
+    b.le    3f
+    fmov    s15, s0
+    mov     x26, #1
+3:  add     x22, x22, #1
+    b       .samp_topk_scan
+.samp_topk_scan_done:
+    cbz     x26, .samp_no_topk
+    fmov    s14, s15
+    add     x24, x24, #1
+    b       .samp_topk_outer
+.samp_no_topk:
+
+    /* temperature scale: inv_temp = 100 / temp */
+    mov     x9, #100
+    scvtf   s9, x9
+    scvtf   s10, x21
+    fdiv    s9, s9, s10           /* 1/temp */
+
+    /* compute exp((logit-max)*inv_temp) in place into a scratch? no scratch.
+     * We'll do two passes: sum exp, then pick.
+     * Use reservoir via cdf sampling with running sum.
+     */
+    /* pass 1: sum */
+    movi    v11.4s, #0              /* sum (scalar in s11) */
+    mov     x22, #0
+.samp_sum:
+    cmp     x22, x20
+    b.hs    .samp_sum_done
+    lsl     x9, x22, #2
+    ldr     s0, [x19, x9]
+    /* top-k filter */
+    fcmp    s0, s14
+    b.lt    .samp_sum_skip
+    fsub    s0, s0, s8
+    fmul    s0, s0, s9
+    mov     x25, x30
+    bl      .samp_exp
+    mov     x30, x25
+    fadd    s11, s11, s0
+.samp_sum_skip:
+    add     x22, x22, #1
+    b       .samp_sum
+.samp_sum_done:
+    /* random threshold = rand01() * sum */
+    mov     x25, x30
+    bl      .samp_rand01
+    mov     x30, x25
+    fmul    s0, s0, s11
+    fmov    s12, s0                 /* threshold */
+
+    /* pass 2: select */
+    mov     x22, #0
+    movi    v13.4s, #0              /* cumsum */
+.samp_pick:
+    cmp     x22, x20
+    b.hs    .samp_last
+    lsl     x9, x22, #2
+    ldr     s0, [x19, x9]
+    fcmp    s0, s14
+    b.lt    .samp_pick_skip
+    fsub    s0, s0, s8
+    fmul    s0, s0, s9
+    mov     x25, x30
+    bl      .samp_exp
+    mov     x30, x25
+    fadd    s13, s13, s0
+    fcmp    s13, s12
+    b.ge    .samp_ret
+.samp_pick_skip:
+    add     x22, x22, #1
+    b       .samp_pick
+.samp_last:
+    sub     x22, x20, #1
+.samp_ret:
+    mov     x0, x22
+    ldp     d14, d15, [sp, #128]
+    ldp     d12, d13, [sp, #112]
+    ldp     d10, d11, [sp, #96]
+    ldp     d8, d9, [sp, #80]
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #176
+    ret
+
+.samp_argmax:
+    mov     x0, x19
+    mov     x1, x20
+    bl      argmax_f32
+    ldp     d14, d15, [sp, #128]
+    ldp     d12, d13, [sp, #112]
+    ldp     d10, d11, [sp, #96]
+    ldp     d8, d9, [sp, #80]
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #176
+    ret
+
+/* exp(s0) -> s0 (approx). clobbers s1-s7, x9-x10 */
+.samp_exp:
+    /* clamp to [-20, 20] */
+    fmov    s1, #-20.0
+    fcmp    s0, s1
+    b.gt    1f
+    movi    v0.4s, #0
+    ret
+1:  fmov    s1, #20.0
+    fcmp    s0, s1
+    b.lt    2f
+    fmov    s0, s1
+2:  /* exp(x) = 2^(x*log2e) ; use polynomial approx for 2^frac */
+    /* log2(e) = 1.4426950408889634 */
+    adr     x9, .Llog2e
+    ldr     s1, [x9]
+    fmul    s0, s0, s1              /* x * log2e */
+    /* n = floor(s0) */
+    frintm  s2, s0                  /* floor */
+    fsub    s3, s0, s2              /* frac [0,1) */
+    fcvtzs  w9, s2                  /* n */
+    /* 2^frac approx: 1 + frac*(ln2 + frac*(...)) using Horner */
+    adr     x10, .Lexp_c
+    ldr     s4, [x10]               /* c0 */
+    ldr     s5, [x10, #4]           /* c1 */
+    ldr     s6, [x10, #8]           /* c2 */
+    ldr     s7, [x10, #12]          /* c3 */
+    fmadd   s6, s3, s7, s6
+    fmadd   s5, s3, s6, s5
+    fmadd   s4, s3, s5, s4          /* 2^frac approx */
+    /* scale by 2^n via IEEE754 exponent manipulation */
+    add     w9, w9, #127
+    cmp     w9, #0
+    b.gt    3f
+    movi    v0.4s, #0
+    ret
+3:  cmp     w9, #255
+    b.lt    4f
+    mov     w9, #254
+4:  lsl     w9, w9, #23
+    fmov    s1, w9
+    fmul    s0, s4, s1
+    ret
+
+/* rand01() -> s0 in [0,1). uses g_seed */
+.samp_rand01:
+    address x9, g_seed
+    ldr     x10, [x9]
+    cbnz    x10, 1f
+    mov     x10, #1
+1:
+    /* xorshift64* style mix (4 rounds for small seeds) */
+    mov     x11, #4
+2:  eor     x10, x10, x10, lsl #13
+    eor     x10, x10, x10, lsr #7
+    eor     x10, x10, x10, lsl #17
+    subs    x11, x11, #1
+    b.ne    2b
+    str     x10, [x9]
+    /* to float [0,1) */
+    lsr     x10, x10, #40           /* 24 bits */
+    scvtf   s0, x10
+    adr     x9, .Lrand_scale
+    ldr     s1, [x9]
+    fmul    s0, s0, s1
+    ret
+
+    .balign 4
+.Llog2e:     .float 1.4426950216293335
+.Lexp_c:     .float 1.0
+             .float 0.6931471824645996
+             .float 0.24022650718688965
+             .float 0.05550410830974579
+.Lrand_scale: .float 5.960464477539063e-8  /* 1/2^24 */
+
 .Lusage:
     address x1, usage
 .Lreport:
@@ -411,6 +701,9 @@ model_opt:  .asciz "-m"
 token_opt:  .asciz "--tokens"
 count_opt:  .asciz "-n"
 print_opt:  .asciz "--print-tokens"
+temp_opt:   .asciz "--temp"
+topk_opt:   .asciz "--top-k"
+seed_opt:   .asciz "--seed"
     .ifdef TEXT
 prompt_opt: .asciz "-p"
 raw_opt:    .asciz "--raw"
@@ -432,7 +725,7 @@ threads_opt: .asciz "-t"
 worker_error: .asciz "error: cannot create worker thread\n"
     .endif
     .ifdef TEXT
-usage:      .asciz "usage: asm-llm -m MODEL (-p TEXT [--raw] | --tokens ID[,ID...] --print-tokens) -n COUNT\n"
+usage:      .asciz "usage: asm-llm -m MODEL (-p TEXT [--raw] | --tokens ID[,ID...] --print-tokens) -n COUNT [--temp N] [--top-k N] [--seed N]\n"
     .else
     .ifdef THREADS
 usage:      .asciz "usage: asm-llm [-t 1..16] -m MODEL --tokens ID[,ID...] -n COUNT --print-tokens\n"
@@ -453,3 +746,6 @@ time_t0: .quad 0
 time_t1: .quad 0
 time_t2: .quad 0
 time_freq: .quad 0
+g_temp:    .quad 0          /* temperature * 100, 0=greedy */
+g_top_k:   .quad 0          /* 0=disabled */
+g_seed:    .quad 0
