@@ -1,7 +1,6 @@
 /* LFM3 v7 forward pass for Linux AArch64 Phase 1 (llm.asm port).
  * Port/adaptation reference: FyrbyAdditive/llm.asm-pi5 engine/lfm3.s @ d11cc7e (MIT).
- * Status: M3 plumbing + minimal forward (embed -> final_norm -> tied lm_head logits).
- * TODO: real conv/attn/ffn layers, Q4_0 matmuls, RoPE, KV/conv caches.
+ * Implements embed -> conv/attn/ffn layers (Q4_0 + Q6_K embed/lm_head) -> final norm -> logits.
  */
     .include "constants.inc"
     .include "lfm3.inc"
