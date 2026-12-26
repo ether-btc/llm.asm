@@ -1442,6 +1442,7 @@ lfm3_forward_2tok:
     mov     x4, x25
     add     x5, x21, x24
     bl      lfm3_lm_head_parallel
+    b       .l2_skip_logits
 .l2_bad:
     adrl    x1, lfm3_bad_hdr
     adrl    x2, g_model_err
@@ -1615,6 +1616,7 @@ lfm3_forward:
     mov     x4, x25                 /* vocab_size */
     add     x5, x21, x24            /* q8_scales */
     bl      lfm3_lm_head_parallel
+    b       .lf_skip_logits
 
 .lf_bad:
     adrl    x1, lfm3_bad_hdr

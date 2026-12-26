@@ -343,6 +343,9 @@ decode:
     bl      transformer_forward
     cmp     x25, x23
     b.lo    .Lprefill
+    address x8, g_model_err
+    ldr     x8, [x8]
+    cbnz    x8, .Lmodel_error
     mrs     x0, cntvct_el0
     address x1, time_t1
     str     x0, [x1]
@@ -494,6 +497,9 @@ decode:
     mov     x1, x25
     mov     x2, #1
     bl      transformer_forward
+    address x9, g_model_err
+    ldr     x9, [x9]
+    cbnz    x9, .Lmodel_error
     add     x25, x25, #1
     b       .Lpredict
 .Lstop_token:
@@ -675,6 +681,9 @@ decode:
     cmp     x25, x23
     cset    x2, eq
     bl      transformer_forward
+    address x9, g_model_err
+    ldr     x9, [x9]
+    cbnz    x9, .Lmodel_error
     b       .Lreset_prefill
 .Lreset_done:
     .else
@@ -688,6 +697,9 @@ decode:
     cmp     x25, x23
     cset    x2, eq
     bl      transformer_forward
+    address x9, g_model_err
+    ldr     x9, [x9]
+    cbnz    x9, .Lmodel_error
     b       .Lreset_prefill
 .Lreset_done:
     .endif
@@ -766,6 +778,9 @@ decode:
     cmp     x25, x23
     cset    x2, eq
     bl      transformer_forward
+    address x9, g_model_err
+    ldr     x9, [x9]
+    cbnz    x9, .Lmodel_error
     b       .Lchat_prefill
 .Lchat_prefill_done:
     .else
@@ -779,6 +794,9 @@ decode:
     cmp     x25, x23
     cset    x2, eq
     bl      transformer_forward
+    address x9, g_model_err
+    ldr     x9, [x9]
+    cbnz    x9, .Lmodel_error
     b       .Lchat_prefill
 .Lchat_prefill_done:
     .endif
