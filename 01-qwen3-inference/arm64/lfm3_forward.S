@@ -633,12 +633,19 @@ lfm3_forward:
     ldr     s0, [x22, #CTX_RMS_EPS]
     bl      rmsnorm
 
-    /* tied lm_head logits: fused dot(dequant_q6k(embed_row_i), xb_normed) */
+    /* tied lm_head logits: Q6_K row dot Q8K256(xb_normed) */
     ldr     x23, [x22, #CTX_EMB_PTR]
     ldr     x24, [x22, #CTX_DIM]
     ldr     x25, [x22, #CTX_VOCAB_SIZE]
     ldr     x26, [x22, #CTX_BUF_LOGITS]
     ldr     x27, [x22, #CTX_BUF_XB]
+    /* quantize xb -> q8 values + scales in BUF_XQ */
+    ldr     x0, [x22, #CTX_BUF_XB]
+    ldr     x1, [x22, #CTX_BUF_XQ]      /* q8 values */
+    add     x2, x1, x24                  /* q8 scales */
+    mov     x3, x24
+    bl      quantize_f32_q8k256
+    ldr     x21, [x22, #CTX_BUF_XQ]      /* q8 values */
     /* row bytes: dim + dim/16 + dim/128 */
     add     x28, x24, x24, lsr #4
     add     x28, x28, x24, lsr #7
@@ -648,9 +655,10 @@ lfm3_forward:
     b.hs    .lf_skip_logits
     mul     x9, x19, x28
     add     x0, x23, x9
-    mov     x1, x27
-    mov     x2, x24
-    bl      dot_q6k_xb
+    mov     x1, x21
+    add     x2, x21, x24
+    mov     x3, x24
+    bl      dot_q6k_q8k256
     str     s0, [x26, x19, lsl #2]
     add     x19, x19, #1
     b       .lf_vocab
@@ -1405,6 +1413,112 @@ emb_row_q6k:
     subs    x13, x13, #256
     b.ne    .er_blk
 .er_done:
+    ret
+
+/* quantize_f32_q8k256: quantize float[dim] to per-256 int8 + float scale.
+ * x0=src f32[dim], x1=dst int8[dim], x2=dst float scales[dim/256], x3=dim
+ * Linear layout. Scale = amax/127 (symmetric), q = round(x*inv_scale).
+ */
+quantize_f32_q8k256:
+    cbz     x3, .q8k_done
+.q8k_blk:
+    /* find amax */
+    mov     x4, #256
+    mov     x5, x0
+    movi    v0.4s, #0
+.q8k_amax:
+    ldr     q1, [x5], #16
+    fabs    v1.4s, v1.4s
+    fmax    v0.4s, v0.4s, v1.4s
+    subs    x4, x4, #4
+    b.ne    .q8k_amax
+    fmaxv   s0, v0.4s
+    /* scale = amax/127, inv = 127/amax */
+    fcmp    s0, #0.0
+    b.eq    .q8k_zero
+    mov     w6, #127
+    scvtf   s6, w6
+    fdiv    s3, s0, s6              /* scale */
+    fdiv    s2, s6, s0              /* inv_scale */
+    str     s3, [x2], #4
+    mov     x4, #256
+    dup     v2.4s, v2.s[0]
+.q8k_quant:
+    ldr     q1, [x0]
+    ldr     q4, [x0, #16]
+    ldr     q5, [x0, #32]
+    ldr     q7, [x0, #48]
+    fmul    v1.4s, v1.4s, v2.4s
+    fmul    v4.4s, v4.4s, v2.4s
+    fmul    v5.4s, v5.4s, v2.4s
+    fmul    v7.4s, v7.4s, v2.4s
+    fcvtas  v1.4s, v1.4s
+    fcvtas  v4.4s, v4.4s
+    fcvtas  v5.4s, v5.4s
+    fcvtas  v7.4s, v7.4s
+    sqxtn   v1.4h, v1.4s
+    sqxtn2  v1.8h, v4.4s
+    sqxtn   v5.4h, v5.4s
+    sqxtn2  v5.8h, v7.4s
+    sqxtn   v1.8b, v1.8h
+    sqxtn2  v1.16b, v5.8h
+    str     q1, [x1], #16
+    add     x0, x0, #64
+    subs    x4, x4, #16
+    b.ne    .q8k_quant
+    subs    x3, x3, #256
+    b.ne    .q8k_blk
+    b       .q8k_done
+.q8k_zero:
+    str     s6, [x2], #4
+    mov     x4, #256
+    movi    v1.16b, #0
+.q8k_zstore:
+    str     q1, [x1], #16
+    subs    x4, x4, #16
+    b.ne    .q8k_zstore
+    add     x0, x0, #1024
+    subs    x3, x3, #256
+    b.ne    .q8k_blk
+.q8k_done:
+    ret
+
+/* dot_q6k_q8k256: dot(Q6_K row, Q8K256 activation) -> s0.
+ * x0=row ptr (q[dim], sc[dim/16], d[dim/256]), x1=q8 int8[dim], x2=q8 scales float[dim/256], x3=dim
+ * Linear layout. Uses sdot per sixteen (16 bytes).
+ */
+dot_q6k_q8k256:
+    add     x9, x0, x3                      /* sc base */
+    add     x10, x9, x3, lsr #4             /* d base */
+    mov     x11, x0                         /* q ptr */
+    mov     x12, x1                         /* q8 ptr */
+    mov     x13, x2                         /* q8 scales ptr */
+    mov     x14, x3                         /* remaining */
+    movi    d0, #0                          /* float acc */
+.dq8_blk:
+    cbz     x14, .dq8_done
+    ldr     h4, [x10], #2                   /* d_q6 fp16 */
+    fcvt    s4, h4
+    ldr     s5, [x13], #4                   /* d_x8 float */
+    fmul    s4, s4, s5                      /* block scale */
+    mov     w8, #0                          /* int acc */
+    mov     x15, #16                        /* 16 sixteens */
+.dq8_sixteen:
+    ldr     q6, [x11], #16                  /* 16 q6 bytes */
+    ldr     q16, [x12], #16                 /* 16 q8 bytes */
+    movi    v2.4s, #0
+    sdot    v2.4s, v6.16b, v16.16b
+    addv    s2, v2.4s                       /* int32 sum */
+    fmov    w6, s2
+    ldrsb   w7, [x9], #1                    /* sc */
+    madd    w8, w6, w7, w8
+    subs    x15, x15, #1
+    b.ne    .dq8_sixteen
+    scvtf   s1, w8
+    fmadd   s0, s4, s1, s0
+    subs    x14, x14, #256
+    b.ne    .dq8_blk
+.dq8_done:
     ret
 
 /* dot_q6k_xb: dot(dequant_q6k(row), xb_f32) -> s0.
