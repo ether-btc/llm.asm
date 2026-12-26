@@ -1,7 +1,7 @@
 /* Qwen3/LFM3 byte BPE over the validated .asmbin tables. */
     .include "constants.inc"
     .text
-    .globl text_prompt, text_write
+    .globl text_prompt, text_write, text_chat_turn
     .extern g_model_arch, g_system, g_think
 
 .macro adrl reg, sym
@@ -151,6 +151,84 @@ text_prompt:
     ldp     x29, x30, [sp], #64
     ret
 
+
+/* x0=context, x1=user text, x2=out token buf, w3=arch(0=qwen3,1=lfm3)
+ * Builds a follow-up user turn: <|im_end|>\n<|im_start|>user\n{msg}<|im_end|>\n<|im_start|>assistant\n(+no-think)
+ * Returns token count or 0. */
+text_chat_turn:
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    str     x23, [sp, #48]
+    mov     x19, x0
+    mov     x20, x1
+    mov     x21, x2
+    mov     w22, w3
+    mov     x23, xzr
+    ldr     x4, [x19, #CTX_MMAP_BASE]
+    ldr     x9, [x4, #HDR_OFF_TOKENIZER]
+    add     x4, x4, x9
+    ldr     x5, [x4, #TOKH_OFF_B2T]
+    add     x5, x4, x5
+    ldr     x6, [x4, #TOKH_OFF_HT]
+    add     x6, x4, x6
+    ldr     x19, [x19, #CTX_VOCAB_SIZE]
+    cbnz    w22, .Lct_lfm3
+    adr     x8, Lqwen3_user_turn
+    mov     w9, #4
+    b       .Lct_hdr
+.Lct_lfm3:
+    adr     x8, Llfm3_user_turn
+    mov     w9, #4
+.Lct_hdr:
+    ldr     w10, [x8], #4
+    str     w10, [x21], #4
+    add     x23, x23, #1
+    subs    w9, w9, #1
+    b.ne    .Lct_hdr
+    mov     x0, x19
+    mov     x1, x20
+    mov     x2, x21
+    mov     x7, #MAX_PROMPT_TOKENS
+    sub     x7, x7, x23
+    sub     x7, x7, #16
+    bl      bpe_encode
+    cbz     x0, .Lct_fail
+    add     x21, x21, x0, lsl #2
+    add     x23, x23, x0
+    cbnz    w22, .Lct_lfm3_tail
+    adr     x8, Lassistant
+    mov     w9, #9
+    b       .Lct_tail
+.Lct_lfm3_tail:
+    adr     x8, Llfm3_assistant
+    mov     w9, #5
+.Lct_tail:
+    ldr     w10, [x8], #4
+    str     w10, [x21], #4
+    add     x23, x23, #1
+    subs    w9, w9, #1
+    b.ne    .Lct_tail
+    cbz     w22, .Lct_done
+    adrl    x8, g_think
+    ldr     x8, [x8]
+    cbnz    x8, .Lct_done
+    adr     x8, Llfm3_nothink
+    ldp     w10, w11, [x8]
+    stp     w10, w11, [x21]
+    add     x23, x23, #2
+.Lct_done:
+    mov     x0, x23
+    b       .Lct_ret
+.Lct_fail:
+    mov     x0, xzr
+.Lct_ret:
+    ldr     x23, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
 /* bpe_encode: encode NUL-terminated string at x1 into x2 (uint32 tokens).
  * x0=vocab_size, x5=b2t, x6=ht, x7=max_tokens. Returns count in x0.
  * Clobbers x1,x3,x4,x7-x17. Preserves x5,x6. */
@@ -252,3 +330,7 @@ Llfm3_user: .long 124899, 5922, 207
 Llfm3_assistant: .long 124900, 207, 124899, 63514, 207
 /* LFM3: <think></think> */
 Llfm3_nothink: .long 124901, 124902
+/* Qwen3: \n<|im_start|>user\n (im_end already emitted as EOS) */
+Lqwen3_user_turn: .long 198, 151644, 872, 198
+/* LFM3: \n<|im_start|>user\n (im_end already emitted as EOS) */
+Llfm3_user_turn: .long 207, 124899, 5922, 207

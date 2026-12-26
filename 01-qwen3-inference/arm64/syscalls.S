@@ -121,6 +121,12 @@ write_cstr:
     ldp     x19, x20, [sp], #32
     b       sys_write_all
 
+    .globl sys_read
+sys_read:
+    mov     x8, #63
+    svc     #0
+    ret
+
 /* void write_u64(int fd, uint64 val) */
 write_u64:
     stp     x19, x20, [sp, #-48]!

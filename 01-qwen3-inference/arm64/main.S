@@ -55,6 +55,7 @@ _start:
     .endif
     match   no_think_opt, .Lno_think
     match   think_opt, .Lthink
+    match   chat_opt, .Lchat
     ldr     x1, [x19, #8]
     cbz     x1, .Lusage
     match   model_opt, .Lmodel
@@ -182,6 +183,12 @@ _start:
     b       .Lnext
 .Lthink:
     address x8, g_think
+    mov     x9, #1
+    str     x9, [x8]
+    sub     x19, x19, #8
+    b       .Lnext
+.Lchat:
+    address x8, g_chat
     mov     x9, #1
     str     x9, [x8]
     sub     x19, x19, #8
@@ -373,7 +380,7 @@ decode:
 .Lhave_tok:
     mov     x27, x0
     .endif
-    /* store for repeat penalty history */
+    /* store token (including stop tokens, for chat continuity) */
     add     x9, x23, x26
     cmp     x9, #MAX_PROMPT_TOKENS
     b.hs    1f
@@ -381,19 +388,19 @@ decode:
 1:
     ldr     x8, [x20, #CTX_EOS_1]
     cmp     x27, x8
-    b.eq    .Ldone
+    b.eq    .Lstop_token
     ldr     x8, [x20, #CTX_EOS_2]
     cmp     x27, x8
-    b.eq    .Ldone
+    b.eq    .Lstop_token
     /* stop on chat turn start (im_start): LFM3=124899, Qwen3=151644 */
     movz    x8, #0xE7E3
     movk    x8, #0x1, lsl #16
     cmp     x27, x8
-    b.eq    .Ldone
+    b.eq    .Lstop_token
     movz    x8, #0x505C
     movk    x8, #0x2, lsl #16
     cmp     x27, x8
-    b.eq    .Ldone
+    b.eq    .Lstop_token
     /* think state tracking */
     movz    x8, #0xE7E5
     movk    x8, #0x1, lsl #16
@@ -428,11 +435,11 @@ decode:
     movz    x8, #0xE7E6
     movk    x8, #0x1, lsl #16
     cmp     x27, x8
-    b.eq    .Ldone
+    b.eq    .Lstop_token
     movz    x8, #0x5074
     movk    x8, #0x2, lsl #16
     cmp     x27, x8
-    b.eq    .Ldone
+    b.eq    .Lstop_token
     b       .Lafter_think
 .Lthink_count:
     address x8, g_in_think
@@ -485,6 +492,8 @@ decode:
     bl      transformer_forward
     add     x25, x25, #1
     b       .Lpredict
+.Lstop_token:
+    add     x26, x26, #1
 .Ldone:
     mrs     x0, cntvct_el0
     address x1, time_t2
@@ -538,6 +547,111 @@ decode:
     mov     x0, #2
     address x1, newline
     bl      write_cstr
+    /* chat loop */
+    address x8, g_chat
+    ldr     x9, [x8]
+    cbz     x9, .Lchat_done
+    /* prompt */
+.Lchat_prompt:
+    mov     x0, #1
+    address x1, chat_prompt
+    bl      write_cstr
+    /* read one line (byte by byte) */
+    address x1, chat_in
+    mov     x10, x1
+    add     x11, x1, #4095
+.Lread_ch:
+    cmp     x10, x11
+    b.hs    .Lread_done
+    mov     x0, #0
+    mov     x1, x10
+    mov     x2, #1
+    bl      sys_read
+    cmp     x0, #0
+    b.le    .Lread_eof
+    ldrb    w3, [x10]
+    cmp     w3, #10
+    b.eq    .Lread_done
+    cmp     w3, #13
+    b.eq    .Lread_ch
+    add     x10, x10, #1
+    b       .Lread_ch
+.Lread_eof:
+    cmp     x10, x1
+    b.eq    .Lchat_done
+.Lread_done:
+    address x1, chat_in
+    strb    wzr, [x10]
+    /* empty or /exit? */
+    address x1, chat_in
+    ldrb    w3, [x1]
+    cbz     w3, .Lchat_prompt
+
+    adr     x4, chat_exit
+    mov     x5, x1
+.Lchk_exit:
+    ldrb    w6, [x4], #1
+    cbz     w6, .Lchat_done
+    ldrb    w7, [x5], #1
+    cmp     w6, w7
+    b.ne    .Lbuild_turn
+    b       .Lchk_exit
+.Lbuild_turn:
+    /* x25 = KV position (fed). x23+x26 = buffer end (includes unfed stop token).
+     * Append next turn tokens after buffer end; prefill from x25. */
+    add     x9, x23, x26              /* buffer end */
+    address x19, prompt
+    add     x2, x19, x9, lsl #2       /* out buf */
+    address x0, g_ctx
+    address x1, chat_in
+    address x8, g_model_arch
+    ldr     w3, [x8]
+    bl      text_chat_turn
+    cbz     x0, .Lchat_done
+    /* x0 = new token count */
+    add     x10, x23, x26             /* buffer end */
+    add     x23, x10, x0              /* new total */
+    mov     x26, xzr                  /* reset gen count */
+    address x8, g_in_think
+    str     xzr, [x8]
+    address x8, g_think_count
+    str     xzr, [x8]
+    address x20, g_ctx
+    ldr     x24, [x20, #CTX_VOCAB_SIZE]
+    /* prefill new turn only (x25 unchanged) */
+    .ifdef PREFILL
+.Lchat_prefill:
+    cmp     x25, x23
+    b.hs    .Lchat_prefill_done
+    address x19, prompt
+    add     x0, x19, x25, lsl #2
+    mov     x1, x25
+    sub     x3, x23, x25
+    mov     x4, #PREFILL_WIDTH
+    cmp     x3, x4
+    csel    x3, x3, x4, lo
+    add     x25, x25, x3
+    cmp     x25, x23
+    cset    x2, eq
+    bl      transformer_forward
+    b       .Lchat_prefill
+.Lchat_prefill_done:
+    .else
+.Lchat_prefill:
+    cmp     x25, x23
+    b.hs    .Lchat_prefill_done
+    address x19, prompt
+    ldr     w0, [x19, x25, lsl #2]
+    mov     x1, x25
+    add     x25, x25, #1
+    cmp     x25, x23
+    cset    x2, eq
+    bl      transformer_forward
+    b       .Lchat_prefill
+.Lchat_prefill_done:
+    .endif
+    b       .Lpredict
+.Lchat_done:
     bl      model_free
     mov     x0, xzr
     b       .Lexit
@@ -896,6 +1010,7 @@ system_opt: .asciz "--system"
 max_think_opt: .asciz "--max-think-tokens"
 no_think_opt: .asciz "--no-think"
 think_opt:    .asciz "--think"
+chat_opt:     .asciz "--chat"
     .ifdef TEXT
 prompt_opt: .asciz "-p"
 raw_opt:    .asciz "--raw"
@@ -908,6 +1023,8 @@ prefill_ms_lbl: .asciz "PREFILL_MS:"
 decode_ms_lbl:  .asciz " DECODE_MS:"
 decode_tok_lbl: .asciz " DECODE_TOKENS:"
 prompt_tok_lbl: .asciz " PROMPT_TOKENS:"
+chat_prompt: .asciz "\n> "
+chat_exit: .asciz "/exit"
 
     .ifdef BAREMETAL
 usage:      .asciz "error: invalid token CSV or generation count\n"
@@ -933,6 +1050,8 @@ load_error: .asciz "error: failed to load .asmbin model\n"
     .balign 16
 prompt:
     .space MAX_PROMPT_TOKENS * 4
+chat_in:
+    .space 4096
     .balign 8
 time_t0: .quad 0
 time_t1: .quad 0
@@ -945,6 +1064,7 @@ g_rep_pen: .quad 0          /* repeat penalty * 100, 0=disabled */
 g_max_think: .quad 0        /* max tokens inside think block, 0=disabled */
 g_think_count: .quad 0      /* counter */
 g_in_think: .quad 0         /* state */
+g_chat: .quad 0             /* multi-turn chat mode */
     .globl g_think
 g_think: .quad 0            /* opt-in: allow thinking */
     .globl g_system
