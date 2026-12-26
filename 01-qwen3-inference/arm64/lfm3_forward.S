@@ -124,14 +124,27 @@ lfm3_model_init:
     cbnz    x28, .lmi_bad
     str     x11, [x19, #CTX_KV_DIM]
     ldr     x9, [x20, #LFM3_HDR_OFF_EMBED]
+    cmp     x9, x21
+    b.hs    .lmi_bad
     add     x9, x20, x9
     str     x9, [x19, #CTX_EMB_PTR]
     ldr     x9, [x20, #LFM3_HDR_OFF_LAYERS]
+    cmp     x9, x21
+    b.hs    .lmi_bad
     add     x9, x20, x9
     str     x9, [x19, #CTX_LAYERS_PTR]
     ldr     x9, [x20, #LFM3_HDR_OFF_FINAL_NORM]
+    cmp     x9, x21
+    b.hs    .lmi_bad
     add     x9, x20, x9
     str     x9, [x19, #CTX_FINAL_NORM_PTR]
+    /* final_norm end (dim*4) */
+    ldr     x10, [x19, #CTX_DIM]
+    lsl     x10, x10, #2
+    add     x11, x9, x10
+    sub     x11, x11, x20
+    cmp     x11, x21
+    b.hi    .lmi_bad
     ldr     x9, [x20, #LFM3_HDR_OFF_ROT]
     add     x9, x20, x9
     str     x9, [x19, #LFM3_CTX_OFF_ROT]
