@@ -194,6 +194,16 @@ lfm3_model_init:
     b.cs    .lmi_bad
     cmp     x11, x21
     b.hi    .lmi_bad
+    /* string pool end: bytes_off + offsets[vocab] */
+    ldr     x12, [x23, #LFM3_TOKH_BYTES]
+    ldr     x14, [x19, #CTX_VOCAB_SIZE]
+    add     x13, x23, x10
+    ldr     w14, [x13, x14, lsl #2]
+    add     x11, x12, x14
+    cmp     x11, x21
+    b.hi    .lmi_bad
+    ldr     x13, [x19, #CTX_N_LAYERS]
+    ldr     x14, [x19, #CTX_N_HEADS]
     ldr     x10, [x23, #LFM3_TOKH_HT]
     mov     x12, #1
     lsl     x12, x12, #23            /* 2^19 * 16 bytes */
