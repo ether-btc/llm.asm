@@ -313,6 +313,142 @@ matmul_q4_0_2tok:
 .L2_done:
     ret
 
+/* Four tokens share each unpacked weight pair. Stack arguments are nrows,
+ * K, fp16_scales (the split Q4 format always uses FP16), and out3. */
+    .macro dot32_4 ptr, dst, a, b, lane
+    ldp     q4, q5, [\ptr], #32
+    .ifdef DOTPROD
+    movi    v6.4s, #0
+    sdot    v6.4s, \a\().16b, v4.16b
+    sdot    v6.4s, \b\().16b, v5.16b
+    .else
+    smull   v6.8h, \a\().8b, v4.8b
+    smull2  v7.8h, \a\().16b, v4.16b
+    smlal   v6.8h, \b\().8b, v5.8b
+    smlal2  v7.8h, \b\().16b, v5.16b
+    saddlp  v6.4s, v6.8h
+    sadalp  v6.4s, v7.8h
+    .endif
+    addv    s6, v6.4s
+    mov     \dst\().s[\lane], v6.s[0]
+    .endm
+
+    .macro dot_pair_4 lane0, lane1
+    unpack_pair
+    dot32_4 x10, v18, v0, v1, \lane0
+    dot32_4 x10, v18, v2, v3, \lane1
+    dot32_4 x15, v22, v0, v1, \lane0
+    dot32_4 x15, v22, v2, v3, \lane1
+    dot32_4 x17, v24, v0, v1, \lane0
+    dot32_4 x17, v24, v2, v3, \lane1
+    dot32_4 x8,  v29, v0, v1, \lane0
+    dot32_4 x8,  v29, v2, v3, \lane1
+    .endm
+
+    .macro group_4 ptr, dots, acc
+    ldr     q20, [\ptr], #16
+    scvtf   \dots\().4s, \dots\().4s
+    fmul    v20.4s, v19.4s, v20.4s
+    fmla    \acc\().4s, \dots\().4s, v20.4s
+    .endm
+
+    .macro tail_4 ptr, dots, scalar, acc
+    ldr     d20, [\ptr]
+    scvtf   \dots\().2s, \dots\().2s
+    fmul    v20.2s, v19.2s, v20.2s
+    fmadd   \acc, \scalar, s20, \acc
+    dup     s6, \dots\().s[1]
+    fmla    \acc, s6, v20.s[1]
+    .endm
+
+    .macro store_4 acc, scalar, tail, ptr
+    faddp   \acc\().4s, \acc\().4s, \acc\().4s
+    faddp   \scalar, \acc\().2s
+    fadd    \scalar, \scalar, \tail
+    str     \scalar, [\ptr], #4
+    .endm
+
+    .global matmul_q4_0_4tok
+matmul_q4_0_4tok:
+    ldr     x9, [sp]
+    cbz     x9, .L4_done
+    stp     x19, x20, [sp, #-80]!
+    stp     x21, x22, [sp, #16]
+    stp     x23, x24, [sp, #32]
+    stp     x25, x26, [sp, #48]
+    stp     x27, x28, [sp, #64]
+    mov     x28, x9
+    ldr     x27, [sp, #88]
+    ldr     x26, [sp, #104]
+    mov     x19, x1
+    mov     x20, x2
+    mov     x21, x3
+    mov     x22, x4
+    mov     x23, x5
+    mov     x24, x6
+    mov     x25, x7
+    lsr     x14, x27, #1
+    add     x14, x14, x27, lsr #4
+    movi    v30.16b, #15
+    movi    v31.16b, #8
+.L4_row:
+    mov     x9, x0
+    mov     x10, x19
+    mov     x15, x20
+    mov     x17, x21
+    mov     x8, x22
+    add     x11, x0, x27, lsr #1
+    add     x12, x19, x27
+    add     x16, x20, x27
+    add     x1, x21, x27
+    add     x2, x22, x27
+    lsr     x13, x27, #7
+    movi    v16.4s, #0
+    movi    v21.4s, #0
+    movi    v25.4s, #0
+    movi    v27.4s, #0
+    fmov    s17, wzr
+    fmov    s23, wzr
+    fmov    s26, wzr
+    fmov    s28, wzr
+    cbz     x13, .L4_tail
+.L4_group:
+    dot_pair_4 0, 1
+    dot_pair_4 2, 3
+    ldr     d19, [x11], #8
+    fcvtl   v19.4s, v19.4h
+    group_4 x12, v18, v16
+    group_4 x16, v22, v21
+    group_4 x1, v24, v25
+    group_4 x2, v29, v27
+    subs    x13, x13, #1
+    b.ne    .L4_group
+.L4_tail:
+    tbz     x27, #6, .L4_store
+    dot_pair_4 0, 1
+    ldr     s19, [x11]
+    fcvtl   v19.4s, v19.4h
+    tail_4 x12, v18, s18, s17
+    tail_4 x16, v22, s22, s23
+    tail_4 x1, v24, s24, s26
+    tail_4 x2, v29, s29, s28
+.L4_store:
+    store_4 v16, s16, s17, x23
+    store_4 v21, s21, s23, x24
+    store_4 v25, s25, s26, x25
+    store_4 v27, s27, s28, x26
+    add     x0, x0, x14
+    subs    x28, x28, #1
+    b.ne    .L4_row
+    ldp     x19, x20, [sp]
+    ldp     x21, x22, [sp, #16]
+    ldp     x23, x24, [sp, #32]
+    ldp     x25, x26, [sp, #48]
+    ldp     x27, x28, [sp, #64]
+    add     sp, sp, #80
+.L4_done:
+    ret
+
 /* x0=128-byte header. Return w0=projection mask plus bit 7 for embedding,
  * or -1 on unsupported flags. Clobbers x0-x3 and NZCV. Caller validates
  * dimensions and tensor spans separately. */

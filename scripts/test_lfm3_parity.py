@@ -10,6 +10,17 @@ MODEL = os.path.join(ROOT, '../models/lfm3-1.7b-qad-q4_0.max64k.asmbin')
 CASES = [
     dict(name='hello_tokens', args=['--tokens', '35808', '--print-tokens', '-n', '8'],
          expect='GEN_TOKENS:20,358,998,1171,310,1341,836,278'),
+    # Baseline from the proven 2+2 prefill: four-token blocks and all tails.
+    *[dict(name=f'prefill_{len(ids.split(","))}',
+           args=['--tokens', ids, '--print-tokens', '-n', '8'],
+           expect='GEN_TOKENS:' + expected)
+      for ids, expected in [
+          ('35808,20,358,998', '1171,310,1341,836,278,9999,20928,296'),
+          ('35808,20,358,998,1171', '310,1341,836,278,9999,20928,296,278'),
+          ('35808,20,358,998,1171,310', '1341,836,278,9999,20928,296,278,2352'),
+          ('35808,20,358,998,1171,310,1341', '836,278,9999,20928,296,278,2352,302'),
+          ('35808,20,358,998,1171,310,1341,836', '278,9999,20928,296,278,2352,302,6572'),
+      ]],
     dict(name='hello_prompt', args=['-p', 'Hello', '-n', '8', '--temp', '0'],
          contains='Hello'),
     dict(name='math_prompt', args=['-p', 'What is 2+2?', '-n', '8', '--temp', '0'],

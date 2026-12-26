@@ -851,33 +851,19 @@ transformer_forward:
     sub     x9, x22, x23
     cmp     x9, #4
     b.lt    .lf3_prefill_2
-    /* 4-token prefill: 2+2 batched passes (weight reuse per 2tok kernel) */
-    ldr     w1, [x19, x23, lsl #2]
+    /* Four-token prefill; logits belong to the last lane only. */
+    add     x1, x19, x23, lsl #2
     add     x2, x20, x23
-    mov     x3, #0
-    add     x10, x23, #1
-    ldr     w4, [x19, x10, lsl #2]
-    adrl    x0, g_ctx
-    bl      lfm3_forward_2tok
-    adrl    x9, g_model_err
-    ldr     x9, [x9]
-    cbnz    x9, .lf3_prefill_done
-    add     x23, x23, #2
-    ldr     w1, [x19, x23, lsl #2]
-    add     x2, x20, x23
-    add     x9, x23, #2
+    add     x9, x23, #4
     cmp     x9, x22
     cset    w9, eq
-    and     w9, w9, w21
-    mov     x3, x9
-    add     x10, x23, #1
-    ldr     w4, [x19, x10, lsl #2]
+    and     w3, w9, w21
     adrl    x0, g_ctx
-    bl      lfm3_forward_2tok
+    bl      lfm3_forward_4tok
     adrl    x9, g_model_err
     ldr     x9, [x9]
     cbnz    x9, .lf3_prefill_done
-    add     x23, x23, #2
+    add     x23, x23, #4
     b       .lf3_prefill
 .lf3_prefill_2:
     cmp     x9, #2

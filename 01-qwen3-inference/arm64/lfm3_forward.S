@@ -487,6 +487,15 @@ lfm3_model_init:
     lsl     x27, x27, #2            /* 3*dim*4 conv1 */
     add     x26, x26, x27
     add     x26, x26, #65536
+    /* Four independent X, XB, output, gate, up and quantization buffers. */
+    ldr     x27, [x19, #CTX_DIM]
+    add     x27, x27, x27, lsl #1
+    adds    x26, x26, x27, lsl #4
+    b.cs    .lmi_bad
+    ldr     x27, [x19, #CTX_HIDDEN_DIM]
+    adds    x26, x26, x27, lsl #5
+    b.cs    .lmi_bad
+    add     x26, x26, #262144
     add     x26, x26, #63
     and     x26, x26, #-64
     /* sanity: reject obviously overflowed/too-small arena */
@@ -593,6 +602,34 @@ lfm3_model_init:
     add     x10, x10, :lo12:lfm3_buf_xq1
     str     x28, [x10]
     add     x28, x28, #65536
+    /* Each pointer table has four independent lane buffers. */
+    adrl    x11, lfm3_4_x
+    adrl    x12, lfm3_4_xb
+    adrl    x13, lfm3_4_out
+    adrl    x14, lfm3_4_gate
+    adrl    x15, lfm3_4_up
+    adrl    x16, lfm3_4_xq
+    ldr     x9, [x19, #CTX_DIM]
+    lsl     x9, x9, #2
+    ldr     x10, [x19, #CTX_HIDDEN_DIM]
+    lsl     x10, x10, #2
+    mov     x17, #0
+.lmi_4_buffers:
+    str     x28, [x11, x17, lsl #3]
+    add     x28, x28, x9
+    str     x28, [x12, x17, lsl #3]
+    add     x28, x28, x9
+    str     x28, [x13, x17, lsl #3]
+    add     x28, x28, x9
+    str     x28, [x14, x17, lsl #3]
+    add     x28, x28, x10
+    str     x28, [x15, x17, lsl #3]
+    add     x28, x28, x10
+    str     x28, [x16, x17, lsl #3]
+    add     x28, x28, #65536
+    add     x17, x17, #1
+    cmp     x17, #4
+    b.lo    .lmi_4_buffers
     ldr     x13, [x19, #CTX_N_LAYERS]
     /* layer meta block */
     mov     x27, #LFM3_LM_SIZE
@@ -772,6 +809,49 @@ lfm3_model_init:
     str     x1, [x2]
     mov     x0, #-12
     b       .lmi_ret
+
+/* W, four input pointers, four output pointers, rows, cols in x0..x4. */
+lfm3_q4_matmul_4:
+    stp     x29, x30, [sp, #-112]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    mov     x19, x0
+    mov     x20, x1
+    mov     x21, x2
+    mov     x22, x3
+    mov     x23, x4
+    adrl    x24, lfm3_4_xq
+    mov     x25, #0
+.l4_quantize:
+    ldr     x0, [x20, x25, lsl #3]
+    mov     x1, x23
+    ldr     x2, [x24, x25, lsl #3]
+    bl      quantize_x_q8_0
+    add     x25, x25, #1
+    cmp     x25, #4
+    b.lo    .l4_quantize
+    sub     sp, sp, #32
+    stp     x22, x23, [sp]
+    mov     x9, #1
+    str     x9, [sp, #16]
+    ldr     x9, [x21, #24]
+    str     x9, [sp, #24]
+    mov     x0, x19
+    ldp     x1, x2, [x24]
+    ldp     x3, x4, [x24, #16]
+    ldp     x5, x6, [x21]
+    ldr     x7, [x21, #16]
+    bl      matmul_q4_0_4tok
+    add     sp, sp, #32
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #112
+    ret
 
 /* lfm3_q4_matmul_2(W=x0, x0_f32=x1, x1_f32=x2, out0=x3, out1=x4, rows=x5, cols=x6)
  * Quantizes both activations and calls matmul_q4_0_2tok (weight-stationary).
@@ -1455,6 +1535,178 @@ lfm3_forward_2tok:
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #160
+    ret
+
+/* Four lanes: ctx, token pointer, first position, compute_logits. Stateful
+ * operators run in position order; independent FFN projections share weights. */
+    .globl lfm3_forward_4tok
+lfm3_forward_4tok:
+    stp     x29, x30, [sp, #-112]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    stp     x27, x28, [sp, #80]
+    mov     x19, x0
+    mov     x20, x1
+    mov     x21, x2
+    mov     x22, x3
+    ldr     x9, [x19, #CTX_BUF_X]
+    str     x9, [sp, #96]
+    mov     x23, #0
+.l4_embed:
+    ldr     w9, [x20, x23, lsl #2]
+    ldr     x10, [x19, #CTX_VOCAB_SIZE]
+    cmp     x9, x10
+    b.hs    .l4_bad
+    ldr     x2, [x19, #CTX_DIM]
+    add     x10, x2, x2, lsr #4
+    add     x10, x10, x2, lsr #7
+    mul     x10, x10, x9
+    ldr     x0, [x19, #CTX_EMB_PTR]
+    add     x0, x0, x10
+    adrl    x9, lfm3_4_x
+    ldr     x1, [x9, x23, lsl #3]
+    bl      emb_row_q6k
+    add     x23, x23, #1
+    cmp     x23, #4
+    b.lo    .l4_embed
+    mov     x24, #0
+.l4_layer:
+    ldr     x9, [x19, #CTX_N_LAYERS]
+    cmp     x24, x9
+    b.hs    .l4_done_layers
+    ldr     x25, [x19, #LFM3_CTX_LAYER_META]
+    mov     x9, #LFM3_LM_SIZE
+    madd    x25, x24, x9, x25
+    mov     x23, #0
+.l4_operator:
+    adrl    x9, lfm3_4_x
+    ldr     x9, [x9, x23, lsl #3]
+    str     x9, [x19, #CTX_BUF_X]
+    ldr     w3, [x25, #LFM3_LM_KIND]
+    mov     x0, x19
+    mov     x1, x25
+    add     x2, x21, x23
+    cmp     w3, #KIND_CONV
+    b.eq    .l4_conv
+    cmp     w3, #KIND_FULL
+    b.eq    .l4_attn
+    cmp     w3, #KIND_NEAR
+    b.ne    .l4_operator_done
+.l4_attn:
+    mov     x4, x24
+    bl      lfm3_attn_op
+    b       .l4_operator_done
+.l4_conv:
+    bl      lfm3_conv_op
+.l4_operator_done:
+    add     x23, x23, #1
+    cmp     x23, #4
+    b.lo    .l4_operator
+    mov     x23, #0
+.l4_norm2:
+    adrl    x9, lfm3_4_xb
+    ldr     x0, [x9, x23, lsl #3]
+    adrl    x9, lfm3_4_x
+    ldr     x1, [x9, x23, lsl #3]
+    ldr     x2, [x25, #LFM3_LM_NORM2]
+    ldr     x3, [x19, #CTX_DIM]
+    ldr     s0, [x19, #CTX_RMS_EPS]
+    bl      rmsnorm
+    add     x23, x23, #1
+    cmp     x23, #4
+    b.lo    .l4_norm2
+    ldr     x0, [x25, #LFM3_LM_FFN_GATE]
+    adrl    x1, lfm3_4_xb
+    adrl    x2, lfm3_4_gate
+    ldr     x3, [x19, #CTX_HIDDEN_DIM]
+    ldr     x4, [x19, #CTX_DIM]
+    bl      lfm3_q4_matmul_4
+    ldr     x0, [x25, #LFM3_LM_FFN_UP]
+    adrl    x1, lfm3_4_xb
+    adrl    x2, lfm3_4_up
+    ldr     x3, [x19, #CTX_HIDDEN_DIM]
+    ldr     x4, [x19, #CTX_DIM]
+    bl      lfm3_q4_matmul_4
+    mov     x23, #0
+.l4_silu:
+    adrl    x9, lfm3_4_gate
+    ldr     x0, [x9, x23, lsl #3]
+    adrl    x9, lfm3_4_up
+    ldr     x1, [x9, x23, lsl #3]
+    ldr     x2, [x19, #CTX_HIDDEN_DIM]
+    bl      silu_mul
+    add     x23, x23, #1
+    cmp     x23, #4
+    b.lo    .l4_silu
+    ldr     x0, [x25, #LFM3_LM_FFN_DOWN]
+    adrl    x1, lfm3_4_gate
+    adrl    x2, lfm3_4_out
+    ldr     x3, [x19, #CTX_DIM]
+    ldr     x4, [x19, #CTX_HIDDEN_DIM]
+    bl      lfm3_q4_matmul_4
+    mov     x23, #0
+.l4_residual:
+    adrl    x9, lfm3_4_out
+    ldr     x0, [x9, x23, lsl #3]
+    mov     x1, x0
+    ldr     x2, [x25, #LFM3_LM_NORM3]
+    ldr     x3, [x19, #CTX_DIM]
+    ldr     s0, [x19, #CTX_RMS_EPS]
+    bl      rmsnorm
+    adrl    x9, lfm3_4_x
+    ldr     x0, [x9, x23, lsl #3]
+    adrl    x9, lfm3_4_out
+    ldr     x1, [x9, x23, lsl #3]
+    ldr     x2, [x19, #CTX_DIM]
+    bl      vec_add_f32
+    add     x23, x23, #1
+    cmp     x23, #4
+    b.lo    .l4_residual
+    add     x24, x24, #1
+    b       .l4_layer
+.l4_done_layers:
+    cbz     x22, .l4_return
+    ldr     x0, [x19, #CTX_BUF_XB]
+    adrl    x9, lfm3_4_x
+    ldr     x1, [x9, #24]
+    ldr     x2, [x19, #CTX_FINAL_NORM_PTR]
+    ldr     x3, [x19, #CTX_DIM]
+    ldr     s0, [x19, #CTX_RMS_EPS]
+    bl      rmsnorm
+    ldr     x24, [x19, #CTX_DIM]
+    ldr     x0, [x19, #CTX_BUF_XB]
+    ldr     x1, [x19, #CTX_BUF_XQ]
+    add     x2, x1, x24
+    mov     x3, x24
+    bl      quantize_f32_q8k256
+    add     x9, x24, x24, lsr #4
+    add     x9, x9, x24, lsr #7
+    adrl    x10, lfm3_lm_row_bytes
+    str     x9, [x10]
+    ldr     x0, [x19, #CTX_EMB_PTR]
+    ldr     x1, [x19, #CTX_BUF_XQ]
+    ldr     x2, [x19, #CTX_BUF_LOGITS]
+    mov     x3, x24
+    ldr     x4, [x19, #CTX_VOCAB_SIZE]
+    add     x5, x1, x24
+    bl      lfm3_lm_head_parallel
+    b       .l4_return
+.l4_bad:
+    adrl    x9, lfm3_bad_tok
+    adrl    x10, g_model_err
+    str     x9, [x10]
+.l4_return:
+    ldr     x9, [sp, #96]
+    str     x9, [x19, #CTX_BUF_X]
+    ldp     x27, x28, [sp, #80]
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #112
     ret
 
 /* ---- lfm3_forward(ctx=x0, token=x1, pos=x2, compute_logits=x3) ---- */
@@ -2744,6 +2996,12 @@ lfm3_oom:
     .bss
     .balign 8
 lfm3_lm_row_bytes: .quad 0
+lfm3_4_x:    .skip 32
+lfm3_4_xb:   .skip 32
+lfm3_4_out:  .skip 32
+lfm3_4_gate: .skip 32
+lfm3_4_up:   .skip 32
+lfm3_4_xq:   .skip 32
 lfm3_buf_x1:      .quad 0
 lfm3_buf_xb1:     .quad 0
 lfm3_buf_q1:      .quad 0
