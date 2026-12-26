@@ -108,9 +108,13 @@ lfm3_model_init:
     ldr     x9, [x19, #CTX_N_HEADS]
     ldr     x10, [x19, #CTX_HEAD_DIM]
     mul     x11, x9, x10
+    umulh   x28, x9, x10
+    cbnz    x28, .lmi_bad
     str     x11, [x19, #CTX_Q_DIM]
     ldr     x9, [x19, #CTX_N_KV_HEADS]
     mul     x11, x9, x10
+    umulh   x28, x9, x10
+    cbnz    x28, .lmi_bad
     str     x11, [x19, #CTX_KV_DIM]
     ldr     x9, [x20, #LFM3_HDR_OFF_EMBED]
     add     x9, x20, x9
@@ -126,9 +130,18 @@ lfm3_model_init:
     str     x9, [x19, #LFM3_CTX_OFF_ROT]
     ldr     w10, [x20, #LFM3_HDR_MAX_SEQ]
     ldr     x11, [x19, #CTX_HEAD_DIM]
+    umulh   x28, x10, x11
+    cbnz    x28, .lmi_bad
     mul     x10, x10, x11
-    lsl     x10, x10, #2
-    add     x11, x9, x10
+    lsr     x28, x10, #62
+    cbnz    x28, .lmi_bad
+    lsl     x10, x10, #2              /* bytes per table */
+    adds    x11, x9, x10
+    b.cs    .lmi_bad
+    add     x28, x11, x10             /* end of near table */
+    sub     x28, x28, x20
+    cmp     x28, x21
+    b.hi    .lmi_bad
     str     x9, [x19, #LFM3_CTX_COS_FULL]
     str     x11, [x19, #LFM3_CTX_COS_NEAR]
     ldr     x9, [x20, #LFM3_HDR_OFF_TOKENIZER]
@@ -301,6 +314,10 @@ lfm3_model_init:
     add     x26, x26, #65536
     add     x26, x26, #63
     and     x26, x26, #-64
+    /* sanity: reject obviously overflowed/too-small arena */
+    cbz     x26, .lmi_bad
+    lsr     x27, x26, #40
+    cbnz    x27, .lmi_bad
     str     x26, [x19, #CTX_ARENA_SIZE]
     mov     x0, x26
     bl      sys_mmap_anon

@@ -557,7 +557,7 @@ decode:
     cbz     x9, .Lchat_done
     /* prompt */
 .Lchat_prompt:
-    mov     x0, #1
+    mov     x0, #2
     address x1, chat_prompt
     bl      write_cstr
     /* read one line (byte by byte) */
@@ -582,7 +582,14 @@ decode:
     mov     x2, #1
     bl      sys_read
     cmp     x0, #0
-    b.le    .Lread_eof
+    b.eq    .Lread_eof
+    b.lt    .Lread_err
+    b       .Lread_got
+.Lread_err:
+    cmn     x0, #4
+    b.eq    .Lread_ch
+    b       .Lread_eof
+.Lread_got:
     address x13, chat_in
     cmp     x12, #0
     b.eq    .Lread_loaded
