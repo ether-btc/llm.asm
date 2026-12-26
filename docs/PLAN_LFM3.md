@@ -2,8 +2,8 @@
 
 Status: **COMPLETE (Phase 1 LFM3 on Pi 500, pausable/resumable)** (2026-12-26)
 Owner: agent session on this Pi 500
-Last action: `--system` prompt support (`8f1c3cb`) + LFM3 `</think>` stop (`469dcde`) + system-prompt arena-size estimate fix (accounts for system string length). Qwen3 smoke PASS; LFM3 parity PASS.
-Next action (optional): `--chat` REPL works (stdin line-by-line, preserves KV across turns, per-turn timers, `/reset`, `/exit`/EOF, context-full guard). Remaining: 4tok prefill / Q4+decode kernel tuning (bandwidth-bound), 64k soak (skipped).
+Last action: security hardening + loader-guard pass (`adb09f3`..`b71e26d`): chat turn/input bounds, .asmbin header/offset/overflow/range validation, tokenizer tok-relative bounds, layer-scan section/end checks, forward bad-token `g_model_err` propagation, deterministic 94-case asmbin mutator guard (`scripts/test_loader_guards.py`, `make ... guard-smoke`), stale forward-header cleanup. Qwen3 smoke PASS; LFM3 8-token greedy parity PASS.
+Next action (optional): 4tok prefill / Q4+decode kernel tuning (bandwidth-bound), 64k soak (skipped), broader llama.cpp parity/bench only after asm path matches (skipped by constraint). Remaining hardening gap: loader/forward not formally proven for every inner field deref (sectional/end-range checks + mutator smoke in place).
 
 ## 0. Goal (exact)
 
