@@ -123,13 +123,18 @@ text_prompt:
     b       .Lbpe_tail
 .Llfm3_tail:
     adr     x8, Llfm3_assistant
-    mov     w9, #9
+    mov     w9, #5
 .Lbpe_tail:
     ldr     w10, [x8], #4
     str     w10, [x2], #4
     subs    w9, w9, #1
     b.ne    .Lbpe_tail
+    adrl    x8, g_model_arch
+    ldr     w8, [x8]
+    cbnz    w8, 1f
     add     x0, x0, #12
+    b       .Lbpe_ret
+1:  add     x0, x0, #8
 .Lbpe_ret:
     ret
 .Lbpe_fail:
@@ -160,5 +165,5 @@ Luser:      .long 151644, 872, 198
 Lassistant: .long 151645, 198, 151644, 77091, 198, 151667, 271, 151668, 271
 /* LFM3: <|im_start|>user\n */
 Llfm3_user: .long 124899, 5922, 207
-/* LFM3: <|im_end|>\n<|im_start|>assistant\n<think>\n</think>\n */
-Llfm3_assistant: .long 124900, 207, 124899, 63514, 207, 124901, 207, 124902, 207
+/* LFM3: <|im_end|>\n<|im_start|>assistant\n */
+Llfm3_assistant: .long 124900, 207, 124899, 63514, 207
