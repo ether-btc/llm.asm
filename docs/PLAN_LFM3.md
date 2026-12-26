@@ -2,7 +2,7 @@
 
 Status: **COMPLETE (Phase 1 LFM3 on Pi 500, pausable/resumable)** (2026-12-26)
 Owner: agent session on this Pi 500
-Last action: prefill/decode instrumented (`0c28dd4`); sdot Q6_K×Q8 lm_head landed (`7c8d00f`, ~5.4 tok/s decode). Next action (optional): batched prefill kernel, threaded/blocked lm_head or Q4 projections, attention-core NEON, true 64k-fill soak.
+Last action: `--system` prompt support landed (`8f1c3cb`, LFM3 chat prepends system turn; raw/Qwen3 unchanged). Qwen3 smoke PASS; LFM3 parity PASS (`20,358,998,1171,310,1341,836,278`). Next action (optional): Q4/decode kernel tuning, 4tok prefill, 64k soak.
 
 ## 0. Goal (exact)
 
