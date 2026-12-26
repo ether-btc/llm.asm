@@ -848,10 +848,27 @@ transformer_forward:
 .lf3_prefill:
     cmp     x23, x22
     b.hs    .lf3_prefill_done
+    sub     x9, x22, x23
+    cmp     x9, #2
+    b.lt    .lf3_prefill_1
+    /* 2-token batched prefill */
+    ldr     w1, [x19, x23, lsl #2]      /* tok0 */
+    add     x2, x20, x23                 /* pos */
+    add     x9, x23, #2
+    cmp     x9, x22
+    cset    w9, eq
+    and     w9, w9, w21
+    mov     x3, x9                       /* compute_logits for tok1 */
+    add     x10, x23, #1
+    ldr     w4, [x19, x10, lsl #2]      /* tok1 */
+    adrl    x0, g_ctx
+    bl      lfm3_forward_2tok
+    add     x23, x23, #2
+    b       .lf3_prefill
+.lf3_prefill_1:
     ldr     w1, [x19, x23, lsl #2]  /* token */
     add     x2, x20, x23            /* pos */
     adrl    x0, g_ctx
-    /* compute logits only on last token */
     add     x9, x23, #1
     cmp     x9, x22
     cset    w9, eq
