@@ -1434,6 +1434,9 @@ lfm3_forward_2tok:
     add     x5, x21, x24
     bl      lfm3_lm_head_parallel
 .l2_bad:
+    adrl    x1, lfm3_bad_hdr
+    adrl    x2, g_model_err
+    str     x1, [x2]
     mov     x0, #0
 .l2_skip_logits:
     ldp     x27, x28, [sp, #80]
@@ -1605,6 +1608,9 @@ lfm3_forward:
     bl      lfm3_lm_head_parallel
 
 .lf_bad:
+    adrl    x1, lfm3_bad_hdr
+    adrl    x2, g_model_err
+    str     x1, [x2]
     mov     x0, #0
 .lf_skip_logits:
     ldp     x27, x28, [sp, #80]
