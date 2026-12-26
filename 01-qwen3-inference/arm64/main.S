@@ -343,9 +343,6 @@ decode:
     bl      transformer_forward
     cmp     x25, x23
     b.lo    .Lprefill
-    address x9, g_model_err
-    ldr     x9, [x9]
-    cbnz    x9, .Lmodel_error
     mrs     x0, cntvct_el0
     address x1, time_t1
     str     x0, [x1]
@@ -497,9 +494,6 @@ decode:
     mov     x1, x25
     mov     x2, #1
     bl      transformer_forward
-    address x9, g_model_err
-    ldr     x9, [x9]
-    cbnz    x9, .Lmodel_error
     add     x25, x25, #1
     b       .Lpredict
 .Lstop_token:
