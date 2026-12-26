@@ -246,6 +246,14 @@ lfm3_model_init:
     add     x26, x26, #4096
     /* Q8 scratch for matmul_q4_0 input (hidden_dim + hidden_dim/8) */
     add     x26, x26, #65536
+    /* 2nd token buffers for 2-tok prefill: x,xb,q,att_out (4*dim*4) + gate,up (2*hidden*4) + xq (65536) */
+    ldr     x27, [x19, #CTX_DIM]
+    lsl     x27, x27, #4            /* 4*dim*4 */
+    add     x26, x26, x27
+    ldr     x27, [x19, #CTX_HIDDEN_DIM]
+    lsl     x27, x27, #3            /* 2*hidden*4 */
+    add     x26, x26, x27
+    add     x26, x26, #65536
     add     x26, x26, #63
     and     x26, x26, #-64
     str     x26, [x19, #CTX_ARENA_SIZE]
@@ -294,6 +302,39 @@ lfm3_model_init:
     add     x28, x28, x27
     str     x28, [x19, #LFM3_CTX_WORK_B]
     add     x28, x28, x27
+    /* 2nd token buffers (prefill batching) */
+    ldr     x9, [x19, #CTX_DIM]
+    lsl     x25, x9, #2
+    adrp    x27, lfm3_buf_x1
+    add     x27, x27, :lo12:lfm3_buf_x1
+    str     x28, [x27]
+    add     x28, x28, x25
+    adrp    x27, lfm3_buf_xb1
+    add     x27, x27, :lo12:lfm3_buf_xb1
+    str     x28, [x27]
+    add     x28, x28, x25
+    adrp    x27, lfm3_buf_q1
+    add     x27, x27, :lo12:lfm3_buf_q1
+    str     x28, [x27]
+    add     x28, x28, x25
+    adrp    x27, lfm3_buf_att1
+    add     x27, x27, :lo12:lfm3_buf_att1
+    str     x28, [x27]
+    add     x28, x28, x25
+    ldr     x10, [x19, #CTX_HIDDEN_DIM]
+    lsl     x27, x10, #2
+    adrp    x10, lfm3_buf_gate1
+    add     x10, x10, :lo12:lfm3_buf_gate1
+    str     x28, [x10]
+    add     x28, x28, x27
+    adrp    x10, lfm3_buf_up1
+    add     x10, x10, :lo12:lfm3_buf_up1
+    str     x28, [x10]
+    add     x28, x28, x27
+    adrp    x10, lfm3_buf_xq1
+    add     x10, x10, :lo12:lfm3_buf_xq1
+    str     x28, [x10]
+    add     x28, x28, #65536
     ldr     x13, [x19, #CTX_N_LAYERS]
     /* layer meta block */
     mov     x27, #LFM3_LM_SIZE
@@ -474,6 +515,55 @@ lfm3_model_init:
     mov     x0, #-12
     b       .lmi_ret
 
+/* lfm3_q4_matmul_2(W=x0, x0_f32=x1, x1_f32=x2, out0=x3, out1=x4, rows=x5, cols=x6)
+ * Quantizes both activations and calls matmul_q4_0_2tok (weight-stationary).
+ */
+lfm3_q4_matmul_2:
+    stp     x29, x30, [sp, #-80]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    mov     x19, x0                 /* W */
+    mov     x20, x1                 /* x0 */
+    mov     x21, x2                 /* x1 */
+    mov     x22, x3                 /* out0 */
+    mov     x23, x4                 /* out1 */
+    mov     x24, x5                 /* rows */
+    mov     x25, x6                 /* cols */
+    adrl    x26, g_ctx
+    /* quantize x0 -> BUF_XQ */
+    mov     x0, x20
+    mov     x1, x25
+    ldr     x2, [x26, #CTX_BUF_XQ]
+    bl      quantize_x_q8_0
+    /* quantize x1 -> lfm3_buf_xq1 */
+    mov     x0, x21
+    mov     x1, x25
+    adrp    x2, lfm3_buf_xq1
+    add     x2, x2, :lo12:lfm3_buf_xq1
+    ldr     x2, [x2]
+    bl      quantize_x_q8_0
+    /* matmul_2tok */
+    mov     x0, x19
+    ldr     x1, [x26, #CTX_BUF_XQ]
+    adrp    x2, lfm3_buf_xq1
+    add     x2, x2, :lo12:lfm3_buf_xq1
+    ldr     x2, [x2]
+    mov     x3, x22
+    mov     x4, x23
+    mov     x5, x24
+    mov     x6, x25
+    mov     x7, #1                  /* fp16_scales */
+    bl      matmul_q4_0_2tok
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #80
+    ret
+
 /* lfm3_q4_matmul(W=x0, x_f32=x1, out=x2, rows=x3, cols=x4)
  * Quantizes x_f32 to Q8_0 scratch then calls matmul_q4_0.
  */
@@ -504,6 +594,7 @@ lfm3_q4_matmul:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #64
     ret
+
 
 /* ---- lfm3_forward(ctx=x0, token=x1, pos=x2, compute_logits=x3) ---- */
 lfm3_forward:
@@ -1751,6 +1842,13 @@ lfm3_oom:
     .bss
     .balign 8
 lfm3_lm_row_bytes: .quad 0
+lfm3_buf_x1:      .quad 0
+lfm3_buf_xb1:     .quad 0
+lfm3_buf_q1:      .quad 0
+lfm3_buf_att1:    .quad 0
+lfm3_buf_gate1:   .quad 0
+lfm3_buf_up1:     .quad 0
+lfm3_buf_xq1:     .quad 0
     .globl g_model_arch
 g_model_arch:
     .quad 0
