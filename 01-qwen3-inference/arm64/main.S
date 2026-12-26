@@ -564,23 +564,44 @@ decode:
     address x1, chat_in
     mov     x10, x1
     add     x11, x1, #4095
+    mov     x12, xzr                  /* overflow flag */
 .Lread_ch:
-    cmp     x10, x11
-    b.hs    .Lread_done
     mov     x0, #0
+    cmp     x10, x11
+    b.lo    .Lread_dst
+    address x1, chat_in
+    add     x1, x1, #4094             /* drain into last byte */
+    mov     x12, #1
+.Lread_dst:
     mov     x1, x10
+    cmp     x12, #0
+    b.eq    .Lread_do
+    address x1, chat_in
+    add     x1, x1, #4094
+.Lread_do:
     mov     x2, #1
     bl      sys_read
     cmp     x0, #0
     b.le    .Lread_eof
-    ldrb    w3, [x10]
+    address x13, chat_in
+    cmp     x12, #0
+    b.eq    .Lread_loaded
+    add     x13, x13, #4094
+    b       .Lread_have
+.Lread_loaded:
+    mov     x13, x10
+.Lread_have:
+    ldrb    w3, [x13]
     cmp     w3, #10
     b.eq    .Lread_done
     cmp     w3, #13
     b.eq    .Lread_ch
+    cmp     x12, #0
+    b.ne    .Lread_ch
     add     x10, x10, #1
     b       .Lread_ch
 .Lread_eof:
+    address x1, chat_in
     cmp     x10, x1
     b.eq    .Lchat_done
 .Lread_done:

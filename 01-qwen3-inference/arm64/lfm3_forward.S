@@ -38,6 +38,38 @@ lfm3_model_init:
     ldr     x9, [x20, #LFM3_HDR_FILE_SIZE]
     cmp     x9, x21
     b.hi    .lmi_bad
+    /* basic dim/offset sanity */
+    ldr     w9, [x20, #LFM3_HDR_DIM]
+    cbz     w9, .lmi_bad
+    ldr     w10, [x20, #LFM3_HDR_HIDDEN_DIM]
+    cbz     w10, .lmi_bad
+    ldr     w10, [x20, #LFM3_HDR_N_LAYERS]
+    cbz     w10, .lmi_bad
+    ldr     w10, [x20, #LFM3_HDR_N_HEADS]
+    cbz     w10, .lmi_bad
+    ldr     w10, [x20, #LFM3_HDR_N_KV_HEADS]
+    cbz     w10, .lmi_bad
+    ldr     w10, [x20, #LFM3_HDR_HEAD_DIM]
+    cbz     w10, .lmi_bad
+    ldr     w10, [x20, #LFM3_HDR_VOCAB_SIZE]
+    cbz     w10, .lmi_bad
+    ldr     w10, [x20, #LFM3_HDR_MAX_SEQ]
+    cbz     w10, .lmi_bad
+    ldr     x10, [x20, #LFM3_HDR_OFF_EMBED]
+    cmp     x10, x21
+    b.hs    .lmi_bad
+    ldr     x10, [x20, #LFM3_HDR_OFF_LAYERS]
+    cmp     x10, x21
+    b.hs    .lmi_bad
+    ldr     x10, [x20, #LFM3_HDR_OFF_FINAL_NORM]
+    cmp     x10, x21
+    b.hs    .lmi_bad
+    ldr     x10, [x20, #LFM3_HDR_OFF_ROT]
+    cmp     x10, x21
+    b.hs    .lmi_bad
+    ldr     x10, [x20, #LFM3_HDR_OFF_TOKENIZER]
+    cmp     x10, x21
+    b.hs    .lmi_bad
     stp     x20, x21, [x19, #CTX_MMAP_BASE]
     str     x20, [x19, #LFM3_CTX_MODEL_BASE]
     str     x21, [x19, #LFM3_CTX_MODEL_BYTES]
@@ -102,9 +134,13 @@ lfm3_model_init:
     ldr     x9, [x20, #LFM3_HDR_OFF_TOKENIZER]
     add     x23, x20, x9
     ldr     x10, [x23, #LFM3_TOKH_CLS]
+    cmp     x10, x21
+    b.hs    .lmi_bad
     add     x10, x23, x10
     str     x10, [x19, #LFM3_CTX_TOK_CLS]
     ldr     x10, [x23, #LFM3_TOKH_VT]
+    cmp     x10, x21
+    b.hs    .lmi_bad
     add     x10, x23, x10
     str     x10, [x19, #LFM3_CTX_TOK_VT]
     /* arena: fixed buffers + per-layer KV/conv/meta (scan layer kinds) */

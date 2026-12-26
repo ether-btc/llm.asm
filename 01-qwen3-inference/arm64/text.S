@@ -27,6 +27,7 @@ text_prompt:
     ldr     x6, [x4, #TOKH_OFF_HT]
     add     x6, x4, x6                 /* ht */
     ldr     x19, [x0, #CTX_VOCAB_SIZE] /* vocab */
+    cbz     x19, .Lbpe_fail
     mov     x20, x1                    /* user text */
     mov     x21, x2                    /* out cursor */
     mov     w22, w3                    /* raw flag */
@@ -188,6 +189,7 @@ text_chat_turn:
     ldr     x6, [x4, #TOKH_OFF_HT]
     add     x6, x4, x6
     ldr     x19, [x19, #CTX_VOCAB_SIZE]
+    cbz     x19, .Lct_fail
     /* need header + tail + nothink room */
     cmp     x24, #24
     b.lo    .Lct_fail
@@ -323,6 +325,9 @@ bpe_encode:
 /* x0 = context, x1 = token ID. Write the model's original bytes,
  * including partial UTF-8 sequences, to stdout. Return 0 or an error. */
 text_write:
+    ldr     x2, [x0, #CTX_VOCAB_SIZE]
+    cmp     x1, x2
+    b.hs    .Ltw_bad
     ldr     x3, [x0, #CTX_MMAP_BASE]
     ldr     x4, [x3, #HDR_OFF_TOKENIZER]
     add     x3, x3, x4
@@ -330,11 +335,18 @@ text_write:
     add     x4, x3, x4
     add     x4, x4, x1, lsl #2
     ldp     w6, w7, [x4]
+    cmp     w7, w6
+    b.lo    .Ltw_bad
+    sub     w2, w7, w6
+    cmp     w2, #256
+    b.hi    .Ltw_bad
     add     x1, x3, x5
-    add     x1, x1, x6
-    sub     x2, x7, x6
+    add     x1, x1, w6, uxtw
     mov     x0, #1
     b       sys_write_all
+.Ltw_bad:
+    mov     x0, xzr
+    ret
 
     .balign 8
 Lfib:       .quad 0x9E3779B97F4A7C15
