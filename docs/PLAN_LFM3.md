@@ -255,7 +255,10 @@ cd /mnt/usb32/omp-work && git clone --depth 1 https://github.com/alesha-pro/llm.
 - Bounded benchmark: same 32-token input, QAD-Q4_0 model, `-t 4`, identical DOTPROD/THREADS/TEXT/PREFILL build flags, 8 generated tokens. Five alternating runs after one warm-up per version: 2tok `c130375` median 3184 ms (10.05 tokens/s); 4tok `3be305b` median 2654 ms (12.06 tokens/s). Prefill latency fell 16.6%; throughput rose 20.0%. Generated token IDs matched. This is a short-prompt measurement, not a long-context benchmark.
 
 ### Next priorities
-1. Compare 4tok against 2tok on deterministic inputs at the operator/state level: hidden states, convolution state, and KV cache after multiple blocks and 1–3-token tails.
-2. Run a bounded parity test across the sliding-window boundary at position 256; no 64k soak.
-3. Benchmark longer prefills at a few practical prompt lengths, alternating 2tok and 4tok runs. The measured 20% throughput gain applies only to the 32-token case.
-4. Resume the scoped loader-hardening review, fixing concrete validation gaps one at a time.
+1. Add an internal-state comparison (hidden states, convolution state, KV cache) for 4tok vs 2tok on deterministic inputs after multiple blocks and 1–3-token tails; token parity is covered but buffer-level parity is not.
+2. Benchmark longer prefills at a few practical prompt lengths, alternating 2tok and 4tok runs. The measured 20% throughput gain applies only to the 32-token case.
+3. Resume the scoped loader-hardening review, fixing concrete validation gaps one at a time.
+
+## 2026-12-26 4tok boundary parity
+- Compared 2tok (`c130375`) vs 4tok (`3be305b`/`a772f41` tree) generated tokens on deterministic `--tokens` prompts, `-n 8`: lengths 1,4,5,7,8,31,32,33,64,255,256,257,258,260,264 and a random 260-token prompt. All matched.
+- Covers sliding-window boundary crossing (256) end-to-end. Does not inspect internal buffers.
