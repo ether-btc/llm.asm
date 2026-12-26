@@ -32,6 +32,11 @@ def expect_bad(name, b, timeout=20):
     assert rc != 0, (name, rc, out[:200])
     assert b'GEN_TOKENS:' not in out, (name, out[:200])
 
+def expect_no_crash(name, b, timeout=20):
+    p = write_bytes(name, b)
+    rc, out = run(p, timeout=timeout)
+    assert rc >= 0 and rc < 128, (name, rc, out[:200])  # no signal
+
 def mutate_header_fields():
     cases = []
     def add(name, off, fmt, val):
@@ -54,39 +59,56 @@ def mutate_header_fields():
         add(f'bad_{name}_off_unaligned', off, '<Q', 3)
     add('bad_filesz_huge', 0x18, '<Q', 0xFFFFFFFFFFFFFFFF)
     add('bad_filesz_small', 0x18, '<Q', 64)
-    # truncated
     cases.append(('trunc_hdr', read_hdr()))
     return cases
 
 def mutate_prefix_bytes(prefix):
     rnd = random.Random(0xC0DE)
-    cases = []
-    # flip single bytes in header/early metadata
+    bad, soft = [], []
     for i in range(40):
         b = bytearray(prefix)
         off = rnd.randrange(0, min(len(b), 8192))
         b[off] ^= 1 << rnd.randrange(0, 8)
-        cases.append((f'flip_{i}_{off}', b))
-    # randomize a few u32/u64 fields in header
+        bad.append((f'flip_{i}_{off}', b))
     for i in range(20):
         b = bytearray(prefix)
         off = rnd.randrange(0, 256 - 8)
         b[off:off+8] = os.urandom(8)
-        cases.append((f'randhdr_{i}_{off}', b))
-    # truncate at interesting boundaries
+        bad.append((f'randhdr_{i}_{off}', b))
     for n in [0, 1, 64, 255, 256, 1024, 4096, 65536]:
-        if n <= len(prefix): cases.append((f'trunc_{n}', bytearray(prefix[:n])))
-    return cases
+        if n <= len(prefix): bad.append((f'trunc_{n}', bytearray(prefix[:n])))
+    hdr = prefix[:256]
+    tok = struct.unpack_from('<Q', hdr, 0x40)[0]
+    layers = struct.unpack_from('<Q', hdr, 0x50)[0]
+    for base, name in ((tok, 'tok'), (layers, 'layers')):
+        if base + 256 > len(prefix): continue
+        for i in range(20):
+            b = bytearray(prefix)
+            off = base + rnd.randrange(0, 256)
+            b[off] ^= 1 << rnd.randrange(0, 8)
+            soft.append((f'{name}flip_{i}_{off}', b))
+    if tok + 64 <= len(prefix):
+        for field in range(0, 48, 8):
+            b = bytearray(prefix)
+            struct.pack_into('<Q', b, tok + field, 0xFFFFFFFFFFFF)
+            bad.append((f'tokbad_{field}', b))
+    if layers + 128 <= len(prefix):
+        for kind in (99, 0xFFFFFFFF):
+            b = bytearray(prefix)
+            struct.pack_into('<I', b, layers, kind)
+            bad.append((f'bad_layer_kind_{kind}', b))
+    return bad, soft
 
 def main():
     assert os.path.exists(BIN), BIN
     assert os.path.exists(GOOD), GOOD
-    for name, b in mutate_header_fields():
-        expect_bad(name, b)
+    bad = mutate_header_fields()
+    for name, b in bad: expect_bad(name, b)
     prefix = read_prefix()
-    for name, b in mutate_prefix_bytes(prefix):
-        expect_bad(name, b)
-    print('ok',  len(mutate_header_fields()) + len(mutate_prefix_bytes(prefix)), 'cases')
+    bad2, soft = mutate_prefix_bytes(prefix)
+    for name, b in bad2: expect_bad(name, b)
+    for name, b in soft: expect_no_crash(name, b)
+    print('ok', len(bad) + len(bad2), 'reject', len(soft), 'no-crash')
 
 if __name__ == '__main__':
     main()
