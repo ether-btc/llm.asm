@@ -2,7 +2,8 @@
 
 Status: **COMPLETE (Phase 1 LFM3 on Pi 500, pausable/resumable)** (2026-12-26)
 Owner: agent session on this Pi 500
-Last action: `--system` prompt support landed (`8f1c3cb`, LFM3 chat prepends system turn; raw/Qwen3 unchanged). Qwen3 smoke PASS; LFM3 parity PASS (`20,358,998,1171,310,1341,836,278`). Next action (optional): Q4/decode kernel tuning, 4tok prefill, 64k soak.
+Last action: `--system` prompt support (`8f1c3cb`) + LFM3 `</think>` stop (`469dcde`) + system-prompt arena-size estimate fix (accounts for system string length). Qwen3 smoke PASS; LFM3 parity PASS.
+Next action (optional): model often keeps reasoning inside `<think>` and never emits `</think>` on some prompts (pancake recipe) — engine stop works only when token is emitted. Options: prompt steering, higher repeat-penalty/temp tuning, or a heuristic "stop after N generated tokens with no `</think>` seen" flag. Also: Q4/decode kernel tuning, 4tok prefill, 64k soak.
 
 ## 0. Goal (exact)
 
