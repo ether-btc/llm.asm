@@ -141,10 +141,14 @@ class Gguf:
 
 
 def rows_q6(q, sc, d):
-    """Q6_K parts ([rows,k] 0..63, [rows,k/16] int8, [rows,k/256] fp16) -> file rows."""
+    """Q6_K parts ([rows,k] 0..63, [rows,k/16] int8, [rows,k/256] fp16) -> file rows.
+
+    Stored in linear original order: q bytes [k] (value-32), scales [k/16] int8, d [k/256] fp16.
+    (No pi5 interleave/permute; runtime dequants linearly.)
+    """
     rows, k = q.shape
-    v = (q.astype(np.int8) - 32).reshape(rows, k // 64, 4, 4, 4).transpose(0, 1, 3, 2, 4)
-    return np.concatenate([v.reshape(rows, k).view(np.uint8), sc.view(np.uint8), d.view(np.uint8).reshape(rows, k // 128)], axis=1)
+    v = (q.astype(np.int8) - 32).reshape(rows, k)
+    return np.concatenate([v.view(np.uint8), sc.view(np.uint8), d.view(np.uint8).reshape(rows, k // 128)], axis=1)
 
 
 def rows_q4(codes, scales):

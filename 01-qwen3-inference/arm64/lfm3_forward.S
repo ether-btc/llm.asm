@@ -527,7 +527,7 @@ lfm3_forward:
     ldr     s0, [x22, #CTX_RMS_EPS]
     bl      rmsnorm
 
-    /* tied lm_head logits: dot(dequant(embed_row_i), xb) */
+    /* tied lm_head logits: fused dot(dequant_q6k(embed_row_i), xb_normed) */
     ldr     x23, [x22, #CTX_EMB_PTR]
     ldr     x24, [x22, #CTX_DIM]
     ldr     x25, [x22, #CTX_VOCAB_SIZE]
@@ -542,17 +542,9 @@ lfm3_forward:
     b.hs    .lf_skip_logits
     mul     x9, x19, x28
     add     x0, x23, x9
-    mov     x1, x27                 /* dequant into xb? no - xb holds normed x. need temp */
-    /* use BUF_ATT_SCR as temp (big enough) */
-    ldr     x1, [x22, #CTX_BUF_ATT_SCR]
+    mov     x1, x27
     mov     x2, x24
-    bl      emb_row_q6k
-    /* dot temp . xb_normed */
-    ldr     x0, [x22, #CTX_BUF_ATT_SCR]
-    ldr     x1, [x22, #CTX_BUF_XB]
-    mov     x2, x24
-    bl      dot_f32
-    ldr     x26, [x22, #CTX_BUF_LOGITS]
+    bl      dot_q6k_xb
     str     s0, [x26, x19, lsl #2]
     add     x19, x19, #1
     b       .lf_vocab
@@ -1279,64 +1271,91 @@ dot_f32:
     faddp   s0, v0.2s
     ret
 
-/* emb_row_q6k: dequant one Q6_K row to f32.
- * Row layout (exporter rows_q6): q[K] int8 (value-32) with within-64-chunk
- * permute transpose(0,1,3,2,4) on (rows,k//64,4,4,4), then sc[K/16] int8, d[K/256] fp16.
- * Dequant must unpermute: for original (a,b,c) in 4x4x4 chunk, read stored (a,c,b).
+/* emb_row_q6k: dequant one Q6_K row to f32 (linear order).
+ * Row layout (exporter rows_q6, linear): q[K] int8 (value-32), sc[K/16] int8, d[K/256] fp16.
  * x0=row ptr, x1=out f32[dim], x2=dim (multiple of 256)
  */
 emb_row_q6k:
-    stp     x29, x30, [sp, #-64]!
-    mov     x29, sp
-    stp     x19, x20, [sp, #16]
-    stp     x21, x22, [sp, #32]
-    stp     x23, x24, [sp, #48]
     add     x9, x0, x2                      /* sc base */
     add     x10, x9, x2, lsr #4             /* d base */
-    mov     x11, x0                         /* q base */
+    mov     x11, x0                         /* q ptr */
     mov     x12, x1                         /* out ptr */
     mov     x13, x2                         /* remaining */
 .er_blk:
     cbz     x13, .er_done
     ldr     h0, [x10], #2                   /* d fp16 */
     fcvt    s0, h0
-    mov     x14, #0                         /* group j = 0..15 */
+    mov     x14, #16                        /* 16 groups of 16 = 256 */
 .er_grp:
-    ldrsb   w15, [x9, x14]                  /* scale int8 */
+    ldrsb   w15, [x9], #1                   /* scale int8 */
     scvtf   s1, w15
     fmul    s1, s1, s0                      /* d*sc */
-    /* chunk = j/4, d0 = j%4; within chunk original = d0*16 + d1*4 + d2 */
-    lsr     x16, x14, #2                    /* chunk */
-    and     x17, x14, #3                    /* d0 = j%4 */
-    /* base of this 64-chunk in q */
-    lsl     x18, x16, #6                    /* chunk*64 */
-    mov     x19, #0                         /* k = 0..15 */
+    mov     x16, #16                        /* 16 elements */
 .er_el:
-    /* stored index = chunk*64 + d1*16 + d0*4 + d2, where d1=k/4, d2=k%4 */
-    lsr     x20, x19, #2                    /* d1 = k/4 */
-    and     x21, x19, #3                    /* d2 = k%4 */
-    add     x22, x18, x20, lsl #4           /* + d1*16 */
-    add     x22, x22, x17, lsl #2           /* + d0*4 */
-    add     x22, x22, x21                   /* + d2 */
-    ldrsb   w23, [x11, x22]                 /* q stored */
-    scvtf   s2, w23
+    ldrsb   w17, [x11], #1                  /* q int8 (already -32) */
+    scvtf   s2, w17
     fmul    s2, s2, s1
     str     s2, [x12], #4
-    add     x19, x19, #1
-    cmp     x19, #16
-    b.lt    .er_el
-    add     x14, x14, #1
-    cmp     x14, #16
-    b.lt    .er_grp
-    add     x9, x9, #16
-    add     x11, x11, #256
+    subs    x16, x16, #1
+    b.ne    .er_el
+    subs    x14, x14, #1
+    b.ne    .er_grp
     subs    x13, x13, #256
     b.ne    .er_blk
 .er_done:
-    ldp     x23, x24, [sp, #48]
-    ldp     x21, x22, [sp, #32]
-    ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #64
+    ret
+
+/* dot_q6k_xb: dot(dequant_q6k(row), xb_f32) -> s0.
+ * Linear Q6_K layout, fused (no temp buffer). NEON 16-wide inner loop.
+ * x0=row ptr, x1=xb f32[dim], x2=dim (multiple of 256)
+ */
+dot_q6k_xb:
+    add     x9, x0, x2                      /* sc base */
+    add     x10, x9, x2, lsr #4             /* d base */
+    mov     x11, x0                         /* q ptr */
+    mov     x12, x1                         /* xb ptr */
+    mov     x13, x2                         /* remaining */
+    movi    v0.4s, #0                       /* acc */
+.dq_blk:
+    cbz     x13, .dq_done
+    ldr     h4, [x10], #2                   /* d fp16 */
+    fcvt    s4, h4
+    mov     x14, #16                        /* 16 groups */
+.dq_grp:
+    ldrsb   w15, [x9], #1                   /* scale int8 */
+    scvtf   s1, w15
+    fmul    s1, s1, s4                      /* d*sc (scalar) */
+    dup     v1.4s, v1.s[0]                  /* broadcast scale */
+
+    /* 16 q bytes -> 16 f32 -> scaled dot with 16 xb f32 */
+    ld1     {v16.16b}, [x11], #16
+    sxtl    v17.8h, v16.8b
+    sxtl2   v18.8h, v16.16b
+    sxtl    v19.4s, v17.4h
+    sxtl2   v20.4s, v17.8h
+    sxtl    v21.4s, v18.4h
+    sxtl2   v22.4s, v18.8h
+    scvtf   v19.4s, v19.4s
+    scvtf   v20.4s, v20.4s
+    scvtf   v21.4s, v21.4s
+    scvtf   v22.4s, v22.4s
+    fmul    v19.4s, v19.4s, v1.4s
+    fmul    v20.4s, v20.4s, v1.4s
+    fmul    v21.4s, v21.4s, v1.4s
+    fmul    v22.4s, v22.4s, v1.4s
+    ld1     {v23.4s, v24.4s, v25.4s, v26.4s}, [x12], #64
+    fmla    v0.4s, v19.4s, v23.4s
+    fmla    v0.4s, v20.4s, v24.4s
+    fmla    v0.4s, v21.4s, v25.4s
+    fmla    v0.4s, v22.4s, v26.4s
+
+    subs    x14, x14, #1
+    b.ne    .dq_grp
+    subs    x13, x13, #256
+    b.ne    .dq_blk
+.dq_done:
+    faddp   v0.4s, v0.4s, v0.4s
+    faddp   s0, v0.2s
     ret
 
     .text
