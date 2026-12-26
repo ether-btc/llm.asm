@@ -25,13 +25,14 @@ text_prompt:
     add     x10, x9, #64
     cmp     x10, x8
     b.hi    .Lbpe_fail
+    sub     x10, x8, x9              /* tok-relative max */
     add     x4, x4, x9
     ldr     x5, [x4, #TOKH_OFF_B2T]
-    cmp     x5, x8
+    cmp     x5, x10
     b.hs    .Lbpe_fail
     add     x5, x4, x5                 /* b2t */
     ldr     x6, [x4, #TOKH_OFF_HT]
-    cmp     x6, x8
+    cmp     x6, x10
     b.hs    .Lbpe_fail
     add     x6, x4, x6                 /* ht */
     ldr     x19, [x0, #CTX_VOCAB_SIZE] /* vocab */
@@ -195,13 +196,14 @@ text_chat_turn:
     add     x10, x9, #64
     cmp     x10, x8
     b.hi    .Lct_fail
+    sub     x10, x8, x9
     add     x4, x4, x9
     ldr     x5, [x4, #TOKH_OFF_B2T]
-    cmp     x5, x8
+    cmp     x5, x10
     b.hs    .Lct_fail
     add     x5, x4, x5
     ldr     x6, [x4, #TOKH_OFF_HT]
-    cmp     x6, x8
+    cmp     x6, x10
     b.hs    .Lct_fail
     add     x6, x4, x6
     ldr     x19, [x19, #CTX_VOCAB_SIZE]
@@ -349,11 +351,12 @@ text_write:
     add     x10, x4, #64
     cmp     x10, x9
     b.hi    .Ltw_bad
+    sub     x10, x9, x4
     add     x3, x3, x4
     ldp     x4, x5, [x3, #TOKH_OFF_OFFSETS]
-    cmp     x4, x9
+    cmp     x4, x10
     b.hs    .Ltw_bad
-    cmp     x5, x9
+    cmp     x5, x10
     b.hs    .Ltw_bad
     add     x4, x3, x4
     add     x4, x4, x1, lsl #2
