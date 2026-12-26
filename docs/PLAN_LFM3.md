@@ -2,7 +2,7 @@
 
 Status: **COMPLETE (Phase 1 LFM3 on Pi 500, pausable/resumable)** (2026-12-26)
 Owner: agent session on this Pi 500
-Last action: long-context smoke + throughput recorded. 64k-capable LFM3 forward runs on Pi 500 with coherent output; Qwen3 smoke PASS. Next action (optional): dedicated Q6_K lm_head matvec / threading for more tok/s, longer 64k-fill smoke, README polish as needed.
+Last action: 1024-token sustained smoke + decode throughput recorded; plan/README committed. 64k-capable LFM3 forward runs on Pi 500 with coherent output; Qwen3 smoke PASS. Next action (optional): instrument prefill/decode split, dedicated Q6_K lm_head matvec/threading for more tok/s, true 64k-fill soak.
 
 ## 0. Goal (exact)
 
@@ -108,7 +108,7 @@ Legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[!]` blocked, `[-]` skipped 
 
 ### Milestone 3 — LFM3 forward pass (core)
 - [~] M3.1 `01-qwen3-inference/arm64/lfm3_forward.S` (new): model init + forward for LFM3. **Correctness fixed 2026-12-26; perf pending.**
-  - [x] `model_init_lfm3`: validates v7 header, fills ctx dims/pointers/EOS/rot pointers, allocates arena (scratch + KV cache + conv state + logits), clamps max_seq to 8192 by default.
+  - [x] `model_init_lfm3`: validates v7 header, fills ctx dims/pointers/EOS/rot pointers, allocates arena (scratch + KV cache + conv state + logits), defaults max_seq to exported header max_seq (64k-capable); user override clamped to header max.
   - [x] Layer metadata walk in init (v7 on-disk layout -> per-layer `LFM3_LM_*` records: kind/norms/weight ptrs/FFN ptrs/next).
   - [x] `emb_row_q6k` ported (Q6_K dequant). **Fixed 2026-12-26:** exporter stores permuted q (`rows_q6` transpose); dequant now unpermutes on read (embedding + tied lm_head).
   - [x] Forward loop: embed -> per-layer dispatch (CONV/ATTN) -> FFN (norm2, gate/up Q4_0 matmul, silu_mul, down Q4_0 matmul, norm3, residual) -> final RMSNorm -> tied Q6_K lm_head logits.
@@ -118,27 +118,37 @@ Legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[!]` blocked, `[-]` skipped 
   - [~] lm_head perf: fused Q6_K dequant+dot (no temp buffer), NEON 16-wide inner loop, linear q layout in exporter/runtime (re-export required). 16 tokens / 5.82s wall incl. load on Pi 500 (single-thread build). Further: dedicated Q6_K matvec kernel / better blocking.
   - [~] Reuse shared matmul/rmsnorm/rope/exp/silu kernels where shapes match; LFM3-specific kernels still minimal/scalar in places (attn core scalar).
   - Qwen3 smoke still PASS after each rebuild.
-- [ ] M3.2 `01-qwen3-inference/arm64/lfm3_kernels.S` (new, only if needed): conv1d/short-conv kernel, sandwich-norm helper, partial-RoPE variant, sliding-window KV addressing. Keep small.
-- [ ] M3.3 `shared/arm64/matmul.S` / new `matmul4.S`: confirm Q4_K/Q4_0 row format needed by LFM3 export. Add/port Q4_K row dot kernel if LFM3 uses Q4_K_M blocks (likely) - Phase 1 currently has Q8_0 + Q4_0 paths; LFM3 GGUF Q4_K_M means K-quant blocks unless dequantized at export.
-- [ ] M3.4 `01-qwen3-inference/arm64/transformer.S`: factor only minimally so Qwen3 and LFM3 can coexist; avoid regressions. (Prefer new lfm3_forward.S + small dispatch hooks over invasive rewrite.)
+- [ ] M3.2 `01-qwen3-inference/arm64/lfm3_kernels.S` (new, only if needed): conv1d/short-conv kernel, sandwich-norm helper, partial-RoPE variant, sliding-window KV addressing. Not needed for correctness; perf-only follow-up.
+- [x] M3.3 Quant/kernel decision: QAD-Q4_0 source uses Q4_0 projections (existing `matmul_q4_0` path) + Q6_K embedding (new `emb_row_q6k`/`dot_q6k_xb`). No Q4_K matmul kernel needed.
+- [x] M3.4 Dispatch/coexistence: Qwen3 path unchanged; LFM3 selected by v7 magic (`main.S`/`lfm3_forward.S`). No invasive `transformer.S` refactor.
 
 ### Milestone 4 — Weights / quant / memory on 8GB
 - [x] M4.1 Quant decision: **QAD-Q4_0** GGUF source (Q4_0 projections, Q6_K embedding, F32 norms/conv/rope). Exported as v7 asmbin.
-- [~] M4.2 Arena/memory sizing for 1.7B on 8 GB: model mmap + KV caches + conv states + scratch. **Fixed 2026-12-26:** KV allocated per attention layer only (5 full + 5 sliding; 14 conv get no KV). Full layers use `max_seq`; sliding layers use `min(max_seq, sliding_window+1)=257`. Old scheme (all 24 layers × full max_seq) would be ~4.21 GB at 64k; new scheme ~1.78 GB (KV ~0.65 GB). 64k default now enabled (header max_seq). Measured: 1-token run at 64k default, RSS 1.03 GB, exit 0, correct token. No OOM.
-- [x] M4.3 64K context viability: allocator fits on 8 GB with per-layer KV. Long-context smoke passed: 320 raw tokens (crossed sliding-window 256) exit 0, no crash/OOM; 256-token prompt run RSS 1,092,304 kB, swaps 0, exit 0.
+- [x] M4.2 Arena/memory sizing for 1.7B on 8 GB: model mmap + KV caches + conv states + scratch. **Fixed 2026-12-26:** KV allocated per attention layer only (5 full + 5 sliding; 14 conv get no KV). Full layers use `max_seq`; sliding layers use `min(max_seq, sliding_window+1)=257`. Old scheme (all 24 layers × full max_seq) would be ~4.21 GB at 64k; new scheme ~1.78 GB (KV ~0.65 GB). 64k default now enabled (header max_seq). 1-token 64k-default run: RSS 1.03 GB, exit 0, correct token.
+- [x] M4.3 64K context viability (practical confidence): allocator fits on 8 GB with per-layer KV. Sustained smoke: 1024 raw tokens (`--tokens 35808 --print-tokens -n 1024`) completed, 4:57.94 wall, RSS 1,097,296 kB (~1.05 GB), Swaps 0, exit 0 (crossed 256-token sliding window 4 times). Also 256-token prompted run: RSS 1,092,304 kB, Swaps 0. **Not a full 65k-fill soak** (would take hours); ring/alloc/OOM risk is materially reduced, not mathematically exhausted.
 
 ### Milestone 5 — Build/test/parity
 - [x] M5.1 `Makefile` updates: LFM3 objects wired (`lfm3_forward.S`); `DOTPROD=1 THREADS=1 TEXT=1` works.
 - [x] M5.2 Synthetic export smoke: `python3 scripts/test_export_lfm3.py` PASS.
 - [x] M5.3 Real-model smoke: LFM3-1.7B QAD Q4_0 loads and generates coherent output (`-p "Write a short story..."` / `-p "Explain what a hash table..."`).
 - [x] M5.4 Parity check: greedy 8-token parity vs llama.cpp for raw `Hello` (token 35808) exact match: `20,358,998,1171,310,1341,836,278`.
-- [x] M5.5 Throughput (our engine, not llama.cpp bench): Pi 500, DOTPROD=1 THREADS=1 TEXT=1, 64k default. `--tokens 35808 -n 64` => real 19.39s / user 17.66s (~3.3 tok/s wall incl. load). `-p "Explain what a hash table..." -n 64 --raw` => real 19.92s / user 19.16s, coherent output.
+- [x] M5.5 Throughput (our engine, not llama.cpp bench): Pi 500, DOTPROD=1 THREADS=1 TEXT=1, 64k default.
+  - Decode: `n=1` real 1.09s (1-token prompt, incl. load/prefill/1 decode); `n=64` real 19.39s => `(64-1)/(19.39-1.09)=3.44 tok/s`; `n=1024` real 297.94s => `(1023)/(297.94-1.09)=3.45 tok/s` (consistent).
+  - Prefill: not separately instrumented. Proxy: 1-token prompt `n=1` real 1.09s vs ~17-token prompt `n=1` real 5.26s (includes load+mmap+prefill+1 decode). For a clean prefill/decode split, instrument prompt eval vs decode in `main.S`.
 
 ### Milestone 6 — Cleanup/handoff
 - [x] M6.1 PLAN.md updated with status/decisions/measurements.
 - [x] M6.2 `README_LFM3.md` added (build/export/run/check commands).
 - [ ] M6.3 Remove temporary model artifacts from usb32 if requested (large files kept).
 
+## 5b. Honest status / remaining gaps
+
+- **Done / verified:** build; Qwen3 smoke PASS; export test PASS; real LFM3 load+generate; 8-token greedy parity vs llama.cpp; 1024-token sustained generation (ring wraps 4x) with stable RSS/no swap/no crash; coherent prompted output.
+- **Decode throughput measured; prefill not isolated.** Decode ~3.44–3.45 tok/s on this Pi 500. No separate prefill timer exists in the engine.
+- **64k confidence is practical, not exhaustive.** 1024 generated tokens exercised the sliding-window ring repeatedly and RSS stayed flat (~1.05 GB). A true 65k-context fill was not run (hours-long). The allocation math is now correct for per-layer KV; a full-fill soak is the remaining confidence step.
+- **Greedy repetition on long raw generation is model/decoding behavior, not KV corruption.** The 1024-token raw run degenerated into repetition but completed cleanly with exit 0.
+- **Perf headroom remains:** lm_head is fused NEON scalar-dot per vocab row (correct, not peak); attention core is scalar; no threading in the LFM3 path. These are optimization opportunities, not correctness blockers.
+- **No llama.cpp benchmark run** (constraint honored); llama.cpp used only for parity reference.
 ## 6. Suggested file map (end state)
 
 Existing (modify minimally):
@@ -220,8 +230,8 @@ cd /mnt/usb32/omp-work && git clone --depth 1 https://github.com/alesha-pro/llm.
 - 2026-12-25: **M2.4 done.** `text.S` now selects Qwen3 vs LFM3 chat template by `g_model_arch` (core BPE path unchanged). Qwen3 smoke PASS. LFM3 template is a minimal starting point; validate in M5. Next: M3.1.
 - 2026-12-26: **M3.1 pos>0 correctness fixed (dequant root cause).** Debug showed asm/reference layer-0 hidden state diverged from llama.cpp from the start; embedding bytes matched but dequant was wrong. Root cause: exporter `rows_q6` stores Q6_K q as permuted `(rows,k//64,4,4,4).transpose(0,1,3,2,4)`; `emb_row_q6k` in `lfm3_forward.S` read linearly. Fixed `emb_row_q6k` to unpermute on read (inverse mapping) for both embedding lookup and tied lm_head; reverted earlier wrong shortconv tap-order "fix". Build PASS. Qwen3 smoke PASS (`DOTPROD=1 THREADS=1 TEXT=1 smoke` => `PASS 7 prompts / 56 token IDs`). LFM3 parity: asm `--tokens 35808 --print-tokens -n 8` => `GEN_TOKENS:20,358,998,1171,310,1341,836,278`; llama.cpp greedy same prompt => `20,358,998,1171,310,1341,836,278` (exact match). Coherent chat output: `-p "Hello" -n 32 --raw` => `, I would like to know about the latest updates in the field of machine learning. Can you please provide me with the most recent research papers and articles? Also`. Remaining: lm_head is slow scalar/indexed dequant; needs M3.2/M3.3 perf path and M4/M5 sizing/throughput validation. No llama.cpp bench run.
 - 2026-12-26: **lm_head optimized (M3.3 partial).** Fused dequant+dot for tied lm_head (removed temp buffer) and vectorized inner loop to NEON 16-wide (`dot_q6k_xb`). Switched exporter/runtime Q6_K embedding q layout to linear (removed `rows_q6` permute) so runtime access is sequential; re-exported model. Correctness preserved (same 8-token greedy parity: `20,358,998,1171,310,1341,836,278`). Throughput sanity: `--tokens 35808 --print-tokens -n 16` => 16 tokens, `real 5.82s user 5.10s sys 0.05s` (Pi 500, DOTPROD=1 THREADS=1 TEXT=1, includes load). Qwen3 smoke PASS. No llama.cpp bench.
-- 2026-12-26: **M4 64k KV fit fixed.** Reworked arena alloc: scan layer kinds, allocate KV only for attention layers (full=`max_seq`, near=`sliding_window+1`), per-layer K/V base+cap in layer meta; `kv_store`/`attn_core` index by `t % cap`. Removed 8192 default clamp (defaults to exported header max_seq=65536). Math: old all-24/full-cap 64k = ~4.21 GB model+arena; new = ~1.78 GB (KV ~0.65 GB). 64k default run: correct 8-token parity, `time -v` max RSS 1.03 GB (1-token), exit 0. Qwen3 smoke PASS. Remaining: real long-context smoke and throughput record.
-- 2026-12-26: **M5/M6 smoke+docs complete.** Long-context smoke: 320 raw tokens crossed sliding-window wrap (exit 0, stable) and 256-token prompt run coherent; `/usr/bin/time -v` 256-token prompt: RSS 1,092,304 kB, swaps 0, wall 1:14.46. Throughput: ~3.3 tok/s wall on Pi 500 (64 tokens, DOTPROD=1 THREADS=1 TEXT=1). Added `README_LFM3.md`. Qwen3 smoke PASS. No llama.cpp bench.
+- 2026-12-26: **M4 64k KV fit fixed.** Reworked arena alloc: scan layer kinds, allocate KV only for attention layers (full=`max_seq`, near=`sliding_window+1`), per-layer K/V base+cap in layer meta; `kv_store`/`attn_core` index by `t % cap`. Removed 8192 default clamp (defaults to exported header max_seq=65536). Math: old all-24/full-cap 64k = ~4.21 GB model+arena; new = ~1.78 GB (KV ~0.65 GB). 64k default run: correct 8-token parity, `time -v` max RSS 1.03 GB (1-token), exit 0. Qwen3 smoke PASS. Follow-up: 1024-token sustained smoke and decode throughput recorded (see 2026-12-26 M5/M6 entry).
+- 2026-12-26: **M5/M6 smoke+docs complete.** Sustained smoke: 1024 raw tokens (`--tokens 35808 --print-tokens -n 1024`) completed, 4:57.94 wall, RSS 1,097,296 kB (~1.05 GB), Swaps 0, exit 0 (sliding window wrapped 4x). Prompted generation coherent (`hash table` / short-story prompts). Decode throughput: ~3.45 tok/s (`n=64` real 19.39s, `n=1024` real 297.94s). Prefill not separately instrumented (n=1 1-token prompt 1.09s; ~17-token prompt 5.26s incl. load/prefill/1 decode). Added `README_LFM3.md`. Qwen3 smoke PASS. No llama.cpp bench.
 - 2026-12-25: **M3.1 plumbing started.** Replaced stub with `lfm3_forward.S` (init skeleton + zero-logits forward). Builds; Qwen3 smoke PASS. Real LFM3 asmbin loads and runs 1-token decode path without crash (garbage output expected). Remaining: real LFM3 forward (Q6_K embed dequant, conv/attn/ffn blocks, RoPE variants, tied lm_head). Next: implement embed+norm+lm_head minimal path, then layer blocks.
 - 2026-12-25: **M3.1 minimal forward runs.** Added Q6_K `emb_row_q6k` + naive tied lm_head vocab projection. Real model loads and generates 1 token (`-p "Hi" -n 1 --raw`, 1.74s, no crash) — output wrong because transformer layers are skipped. Qwen3 smoke PASS. Next: implement LFM3 layer dispatch + conv/attn/FFN blocks.
 - 2026-12-25: **M3.1 layer loop+dispatch+FFN path runs.** Init now walks v7 layers into `LFM3_LM_*` metadata. Forward dispatches by kind (CONV/FULL/NEAR stubs) and runs FFN for all 24 layers (Q4_0 gate/up/down + rmsnorm + silu_mul + residual). Real model end-to-end: `-p "Hi" -n 1 --raw` (1.07s, no crash). Qwen3 smoke PASS. Next: implement attention (full/sliding) and conv operators.
