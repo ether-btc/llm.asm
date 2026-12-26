@@ -505,7 +505,7 @@ lfm3_q4_matmul:
     ldp     x29, x30, [sp], #64
     ret
 
-/* ---- lfm3_forward(ctx=x0, token=x1, pos=x2) ---- */
+/* ---- lfm3_forward(ctx=x0, token=x1, pos=x2, compute_logits=x3) ---- */
 lfm3_forward:
     stp     x29, x30, [sp, #-112]!
     stp     x19, x20, [sp, #16]
@@ -516,6 +516,7 @@ lfm3_forward:
     mov     x22, x0                 /* ctx */
     mov     x19, x1                 /* token */
     mov     x20, x2                 /* pos */
+    mov     x21, x3                 /* compute_logits */
 
     /* embed row -> CTX_BUF_X */
     ldr     x23, [x22, #CTX_EMB_PTR]

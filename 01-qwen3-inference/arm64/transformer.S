@@ -834,11 +834,45 @@ transformer_forward:
     adrl    x9, g_model_arch
     ldr     w9, [x9]
     cbz     w9, .tf_qwen3
-    /* LFM3: reshuffle (token, pos, compute_logits) -> (ctx, token, pos) */
+    /* LFM3 path */
+    .ifdef PREFILL
+    /* x0=tokens_ptr, x1=pos, x2=compute_logits, x3=count */
+    stp     x19, x20, [sp, #-48]!
+    stp     x21, x22, [sp, #16]
+    stp     x23, x30, [sp, #32]
+    mov     x19, x0                 /* tokens ptr */
+    mov     x20, x1                 /* pos */
+    mov     x21, x2                 /* compute_logits */
+    mov     x22, x3                 /* count */
+    mov     x23, #0                 /* i */
+.lf3_prefill:
+    cmp     x23, x22
+    b.hs    .lf3_prefill_done
+    ldr     w1, [x19, x23, lsl #2]  /* token */
+    add     x2, x20, x23            /* pos */
+    adrl    x0, g_ctx
+    /* compute logits only on last token */
+    add     x9, x23, #1
+    cmp     x9, x22
+    cset    w9, eq
+    and     w9, w9, w21
+    mov     x3, x9
+    bl      lfm3_forward
+    add     x23, x23, #1
+    b       .lf3_prefill
+.lf3_prefill_done:
+    ldp     x23, x30, [sp, #32]
+    ldp     x21, x22, [sp, #16]
+    ldp     x19, x20, [sp], #48
+    ret
+    .else
+    /* single: reshuffle (token, pos, compute_logits) -> (ctx, token, pos, compute_logits) */
+    mov     x3, x2
     mov     x2, x1
     mov     x1, x0
     adrl    x0, g_ctx
     b       lfm3_forward
+    .endif
 .tf_qwen3:
     stp     x19, x20, [sp, #-TF_FRAME]!
     stp     x21, x22, [sp, #16]
