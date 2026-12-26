@@ -34,8 +34,16 @@ timeout 600 ./01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-ll
   -n 320 --temp 60 --top-k 40 --seed 42 --repeat-penalty 115
 ```
 
+Multi-turn REPL (stdin, line-by-line):
+
+```sh
+./01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm   -m ../models/lfm3-1.7b-qad-q4_0.max64k.asmbin --chat   --system "You are a helpful assistant. Answer briefly."   -p "Say hi in one word." -n 64 --temp 0
+```
+
 Notes:
 - LFM3 chat defaults to no-think (`<think></think>` prefill) for direct answers; pass `--think` to opt in.
 - `--max-think-tokens N` caps hidden reasoning when thinking is enabled.
+- `--chat` commands: `/reset` (rewind to initial prompt/KV position), `/exit` or EOF.
+- Chat exits cleanly near the 8192-token prompt buffer limit.
 - `--raw` prints raw prompt completion (no chat wrapper).
 - Build flags: `DOTPROD=1` for sdot kernels, `THREADS=1` enables `-t N`, `PREFILL=1` enables batched prefill, `TEXT=1` enables `-p`.

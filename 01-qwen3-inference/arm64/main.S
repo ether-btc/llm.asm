@@ -251,6 +251,8 @@ _start:
     bl      text_prompt
     cbz     x0, .Lbounds
     mov     x23, x0
+    address x8, g_init_prompt_len
+    str     x23, [x8]
     add     x21, x23, x22
     sub     x21, x21, #1
     b       .Lcheck_context
@@ -281,6 +283,8 @@ decode:
     cmp     w2, #','
     b.eq    .Lcsv
     cbnz    w2, .Lusage
+    address x8, g_init_prompt_len
+    str     x23, [x8]
 
     mov     x0, x20
     add     x1, x22, x23
@@ -594,8 +598,61 @@ decode:
     cbz     w6, .Lchat_done
     ldrb    w7, [x5], #1
     cmp     w6, w7
-    b.ne    .Lbuild_turn
+    b.ne    .Lchk_reset
     b       .Lchk_exit
+.Lchk_reset:
+    adr     x4, chat_reset
+    address x5, chat_in
+.Lchk_reset_loop:
+    ldrb    w6, [x4], #1
+    cbz     w6, .Ldo_reset
+    ldrb    w7, [x5], #1
+    cmp     w6, w7
+    b.ne    .Lbuild_turn
+    b       .Lchk_reset_loop
+.Ldo_reset:
+    address x8, g_init_prompt_len
+    ldr     x23, [x8]
+    mov     x25, xzr
+    mov     x26, xzr
+    address x20, g_ctx
+    ldr     x24, [x20, #CTX_VOCAB_SIZE]
+    /* re-prefill initial prompt */
+    .ifdef PREFILL
+.Lreset_prefill:
+    cmp     x25, x23
+    b.hs    .Lreset_done
+    address x19, prompt
+    add     x0, x19, x25, lsl #2
+    mov     x1, x25
+    sub     x3, x23, x25
+    mov     x4, #PREFILL_WIDTH
+    cmp     x3, x4
+    csel    x3, x3, x4, lo
+    add     x25, x25, x3
+    cmp     x25, x23
+    cset    x2, eq
+    bl      transformer_forward
+    b       .Lreset_prefill
+.Lreset_done:
+    .else
+.Lreset_prefill:
+    cmp     x25, x23
+    b.hs    .Lreset_done
+    address x19, prompt
+    ldr     w0, [x19, x25, lsl #2]
+    mov     x1, x25
+    add     x25, x25, #1
+    cmp     x25, x23
+    cset    x2, eq
+    bl      transformer_forward
+    b       .Lreset_prefill
+.Lreset_done:
+    .endif
+    mov     x0, #1
+    address x1, chat_reset_msg
+    bl      write_cstr
+    b       .Lchat_prompt
 .Lbuild_turn:
     /* x25 = KV position (fed). x23+x26 = buffer end (includes unfed stop token).
      * Append next turn tokens after buffer end; prefill from x25. */
@@ -610,7 +667,13 @@ decode:
     cbz     x0, .Lchat_done
     /* x0 = new token count */
     add     x10, x23, x26             /* buffer end */
-    add     x23, x10, x0              /* new total */
+    add     x11, x10, x0              /* new total */
+    /* guard: prompt buffer / context */
+    mov     x12, #MAX_PROMPT_TOKENS
+    sub     x12, x12, #64
+    cmp     x11, x12
+    b.hs    .Lchat_ctx_full
+    mov     x23, x11
     mov     x26, xzr                  /* reset gen count */
     address x8, g_in_think
     str     xzr, [x8]
@@ -618,6 +681,10 @@ decode:
     str     xzr, [x8]
     address x20, g_ctx
     ldr     x24, [x20, #CTX_VOCAB_SIZE]
+    /* reset per-turn timers/stats */
+    mrs     x0, cntvct_el0
+    address x1, time_t0
+    str     x0, [x1]
     /* prefill new turn only (x25 unchanged) */
     .ifdef PREFILL
 .Lchat_prefill:
@@ -650,7 +717,17 @@ decode:
     b       .Lchat_prefill
 .Lchat_prefill_done:
     .endif
+    mrs     x0, cntvct_el0
+    address x1, time_t1
+    str     x0, [x1]
+    address x1, time_t2
+    str     x0, [x1]
     b       .Lpredict
+.Lchat_ctx_full:
+    mov     x0, #2
+    address x1, chat_ctx_full
+    bl      write_cstr
+    /* fall through to done */
 .Lchat_done:
     bl      model_free
     mov     x0, xzr
@@ -1025,6 +1102,9 @@ decode_tok_lbl: .asciz " DECODE_TOKENS:"
 prompt_tok_lbl: .asciz " PROMPT_TOKENS:"
 chat_prompt: .asciz "\n> "
 chat_exit: .asciz "/exit"
+chat_reset: .asciz "/reset"
+chat_reset_msg: .asciz "[reset]\n"
+chat_ctx_full: .asciz "\n[chat] context full, exiting\n"
 
     .ifdef BAREMETAL
 usage:      .asciz "error: invalid token CSV or generation count\n"
@@ -1065,6 +1145,7 @@ g_max_think: .quad 0        /* max tokens inside think block, 0=disabled */
 g_think_count: .quad 0      /* counter */
 g_in_think: .quad 0         /* state */
 g_chat: .quad 0             /* multi-turn chat mode */
+g_init_prompt_len: .quad 0
     .globl g_think
 g_think: .quad 0            /* opt-in: allow thinking */
     .globl g_system

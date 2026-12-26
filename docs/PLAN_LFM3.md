@@ -3,7 +3,7 @@
 Status: **COMPLETE (Phase 1 LFM3 on Pi 500, pausable/resumable)** (2026-12-26)
 Owner: agent session on this Pi 500
 Last action: `--system` prompt support (`8f1c3cb`) + LFM3 `</think>` stop (`469dcde`) + system-prompt arena-size estimate fix (accounts for system string length). Qwen3 smoke PASS; LFM3 parity PASS.
-Next action (optional): `--chat` REPL works (stdin line-by-line, preserves KV across turns, `/exit` or EOF to quit). Remaining: 4tok prefill / Q4+decode kernel tuning, richer multi-turn history editing, 64k soak (skipped).
+Next action (optional): `--chat` REPL works (stdin line-by-line, preserves KV across turns, per-turn timers, `/reset`, `/exit`/EOF, context-full guard). Remaining: 4tok prefill / Q4+decode kernel tuning (bandwidth-bound), 64k soak (skipped).
 
 ## 0. Goal (exact)
 
