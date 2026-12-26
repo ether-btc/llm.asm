@@ -2,7 +2,7 @@
 
 Status: **COMPLETE (Phase 1 LFM3 on Pi 500, pausable/resumable)** (2026-12-26)
 Owner: agent session on this Pi 500
-Last action: sdot Q6_K×Q8 lm_head landed (decode ~5.39 tok/s, parity+smoke PASS); 1024-token soak done on prior build (ring/memory unaffected). Next action (optional): instrument prefill/decode split, threaded/blocked lm_head or Q4_K matmuls, attention-core NEON, true 64k-fill soak.
+Last action: prefill/decode instrumented (`0c28dd4`); sdot Q6_K×Q8 lm_head landed (`7c8d00f`, ~5.4 tok/s decode). Next action (optional): batched prefill kernel, threaded/blocked lm_head or Q4 projections, attention-core NEON, true 64k-fill soak.
 
 ## 0. Goal (exact)
 
@@ -134,8 +134,8 @@ Legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[!]` blocked, `[-]` skipped 
 - [x] M5.4 Parity check: greedy 8-token parity vs llama.cpp for raw `Hello` (token 35808) exact match: `20,358,998,1171,310,1341,836,278`.
 - [x] M5.5 Throughput (our engine, not llama.cpp bench): Pi 500, DOTPROD=1 THREADS=1 TEXT=1, 64k default.
   - Decode (before sdot lm_head): `n=64` real 19.39s => ~3.44 tok/s; `n=1024` real 297.94s => ~3.45 tok/s.
-  - Decode (after sdot Q6_K×Q8 lm_head, commit `7c8d00f`): `n=1` real 0.40s; `n=64` real 12.08s => `(64-1)/(12.08-0.40)=5.39 tok/s`. Parity unchanged.
-  - Prefill: not separately instrumented. Proxy: 1-token prompt `n=1` real 0.40s vs ~17-token prompt `n=1` real 5.26s (includes load+mmap+prefill/1 decode; old-build proxy). For a clean prefill/decode split, instrument prompt eval vs decode in `main.S`.
+  - Decode (after sdot Q6_K×Q8 lm_head, `7c8d00f`): `n=64` real 12.08s => `(64-1)/(12.08-0.40)=5.39 tok/s`. Parity unchanged.
+  - Prefill/decode instrumented (`0c28dd4`, `cntvct_el0`): 1-token prompt (`--tokens 35808 -n 64`) => `PREFILL_MS:238 DECODE_MS:11742 DECODE_TOKENS:64 PROMPT_TOKENS:1` (~5.37 tok/s decode). 18-token prompt (`"Explain what a hash table..." -n 32`) => `PREFILL_MS:3205 DECODE_MS:5484 DECODE_TOKENS:32 PROMPT_TOKENS:18` (~178 ms/tok prefill, ~177 ms/tok decode). Prefill/decode are similar because this build evaluates prompt tokens one-by-one (no batched prefill kernel).
 
 ### Milestone 6 — Cleanup/handoff
 - [x] M6.1 PLAN.md updated with status/decisions/measurements.
@@ -145,7 +145,7 @@ Legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[!]` blocked, `[-]` skipped 
 ## 5b. Honest status / remaining gaps
 
 - **Done / verified:** build; Qwen3 smoke PASS; export test PASS; real LFM3 load+generate; 8-token greedy parity vs llama.cpp; 1024-token sustained generation (ring wraps 4x) with stable RSS/no swap/no crash; coherent prompted output.
-- **Decode throughput measured; prefill not isolated.** Decode ~5.39 tok/s after sdot Q6_K×Q8 lm_head (`7c8d00f`; was ~3.45 tok/s before). No separate prefill timer exists in the engine.
+- **Prefill/decode instrumented (`0c28dd4`).** Decode ~5.4–5.7 tok/s after sdot Q6_K×Q8 lm_head (`7c8d00f`; was ~3.45 tok/s before). 18-token prompt prefill ~178 ms/tok, decode ~177 ms/tok (one-token-at-a-time prefill; no batched prefill kernel).
 - **64k confidence is practical, not exhaustive.** 1024 generated tokens exercised the sliding-window ring repeatedly and RSS stayed flat (~1.05 GB). A true 65k-context fill was not run (hours-long). The allocation math is now correct for per-layer KV; a full-fill soak is the remaining confidence step.
 - **Greedy repetition on long raw generation is model/decoding behavior, not KV corruption.** The 1024-token raw run degenerated into repetition but completed cleanly with exit 0.
 - **Perf headroom remains:** lm_head now uses Q6_K×Q8 sdot per sixteen (correct, still per-row/not fully blocked); attention core is scalar; no threading in the LFM3 path. These are optimization opportunities, not correctness blockers.
@@ -235,6 +235,7 @@ cd /mnt/usb32/omp-work && git clone --depth 1 https://github.com/alesha-pro/llm.
 - 2026-12-26: **M5/M6 smoke+docs complete.** Sustained smoke: 1024 raw tokens (`--tokens 35808 --print-tokens -n 1024`) completed, 4:57.94 wall, RSS 1,097,296 kB (~1.05 GB), Swaps 0, exit 0 (sliding window wrapped 4x). Prompted generation coherent (`hash table` / short-story prompts). Decode throughput: ~3.45 tok/s (`n=64` real 19.39s, `n=1024` real 297.94s). Prefill not separately instrumented (n=1 1-token prompt 1.09s; ~17-token prompt 5.26s incl. load/prefill/1 decode). Added `README_LFM3.md`. Qwen3 smoke PASS. No llama.cpp bench.
 
 - 2026-12-26: **lm_head sdot (perf).** Replaced float-dequant lm_head dot with per-256 Q8 activation quant + Q6_K×Q8 `sdot` dot (`dot_q6k_q8k256`). Parity unchanged (`GEN_TOKENS:20,358,998,1171,310,1341,836,278`). Throughput: `n=1` real 0.40s, `n=64` real 12.08s => ~5.39 tok/s decode (was ~3.45 tok/s). Qwen3 smoke PASS. Commit `7c8d00f`.
+- 2026-12-26: **Prefill/decode instrumented.** `main.S` prints `PREFILL_MS/DECODE_MS/DECODE_TOKENS/PROMPT_TOKENS` via `cntvct_el0`. 1-token prompt: prefill 238ms, decode 11742ms/64 tok. 18-token prompt: prefill 3205ms (~178 ms/tok), decode 5484ms/32 tok (~177 ms/tok). Prefill ~= decode because prompt is evaluated token-by-token (no batched prefill). Commit `0c28dd4`.
 - 2026-12-25: **M3.1 plumbing started.** Replaced stub with `lfm3_forward.S` (init skeleton + zero-logits forward). Builds; Qwen3 smoke PASS. Real LFM3 asmbin loads and runs 1-token decode path without crash (garbage output expected). Remaining: real LFM3 forward (Q6_K embed dequant, conv/attn/ffn blocks, RoPE variants, tied lm_head). Next: implement embed+norm+lm_head minimal path, then layer blocks.
 - 2026-12-25: **M3.1 minimal forward runs.** Added Q6_K `emb_row_q6k` + naive tied lm_head vocab projection. Real model loads and generates 1 token (`-p "Hi" -n 1 --raw`, 1.74s, no crash) — output wrong because transformer layers are skipped. Qwen3 smoke PASS. Next: implement LFM3 layer dispatch + conv/attn/FFN blocks.
 - 2026-12-25: **M3.1 layer loop+dispatch+FFN path runs.** Init now walks v7 layers into `LFM3_LM_*` metadata. Forward dispatches by kind (CONV/FULL/NEAR stubs) and runs FFN for all 24 layers (Q4_0 gate/up/down + rmsnorm + silu_mul + residual). Real model end-to-end: `-p "Hi" -n 1 --raw` (1.07s, no crash). Qwen3 smoke PASS. Next: implement attention (full/sliding) and conv operators.
