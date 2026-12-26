@@ -49,8 +49,13 @@ lfm3_model_init:
     cbz     w10, .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_N_KV_HEADS]
     cbz     w10, .lmi_bad
+    ldr     w11, [x20, #LFM3_HDR_N_HEADS]
+    cmp     w10, w11
+    b.hi    .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_HEAD_DIM]
     cbz     w10, .lmi_bad
+    tst     w10, #1
+    b.ne    .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_VOCAB_SIZE]
     cbz     w10, .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_MAX_SEQ]
@@ -167,21 +172,38 @@ lfm3_model_init:
     ldr     x24, [x19, #CTX_HEAD_DIM]
     lsl     x25, x9, #2
     mov     x26, x25
-    add     x26, x26, x25
-    add     x26, x26, x25
-    add     x26, x26, x25
+    adds    x26, x26, x25
+    b.cs    .lmi_bad
+    adds    x26, x26, x25
+    b.cs    .lmi_bad
+    adds    x26, x26, x25
+    b.cs    .lmi_bad
     lsl     x27, x10, #2
-    add     x26, x26, x27
-    add     x26, x26, x27
+    adds    x26, x26, x27
+    b.cs    .lmi_bad
+    adds    x26, x26, x27
+    b.cs    .lmi_bad
     lsl     x27, x11, #2
-    add     x26, x26, x27
+    adds    x26, x26, x27
+    b.cs    .lmi_bad
+    umulh   x28, x14, x12
+    cbnz    x28, .lmi_bad
     mul     x27, x14, x12
+    lsr     x28, x27, #62
+    cbnz    x28, .lmi_bad
     lsl     x27, x27, #2
-    add     x26, x26, x27
-    add     x26, x26, x25
+    adds    x26, x26, x27
+    b.cs    .lmi_bad
+    adds    x26, x26, x25
+    b.cs    .lmi_bad
+    umulh   x28, x15, x24
+    cbnz    x28, .lmi_bad
     mul     x27, x15, x24
+    lsr     x28, x27, #61
+    cbnz    x28, .lmi_bad
     lsl     x27, x27, #3
-    add     x26, x26, x27
+    adds    x26, x26, x27
+    b.cs    .lmi_bad
     /* scan layers for KV/conv sizes */
     ldr     x5, [x19, #CTX_LAYERS_PTR]
     mov     x6, x13                  /* layers remaining */
@@ -192,7 +214,11 @@ lfm3_model_init:
     mov     x21, x10, lsr #1
     add     x21, x21, x10, lsr #4
     /* kv bytes per position per layer (K+V): n_kv*head_dim*2*2 */
+    umulh   x28, x15, x24
+    cbnz    x28, .lmi_bad
     mul     x22, x15, x24
+    lsr     x28, x22, #62
+    cbnz    x28, .lmi_bad
     lsl     x22, x22, #2             /* n_kv*head_dim*4 (K+V fp16) */
 .lmi_scan:
     cbz     x6, .lmi_scan_done
@@ -242,8 +268,11 @@ lfm3_model_init:
     b.ls    .lmi_scan_kv
     mov     x27, x12
 .lmi_scan_kv:
+    umulh   x28, x27, x22
+    cbnz    x28, .lmi_bad
     mul     x27, x27, x22            /* cap * n_kv*head_dim*4 */
-    add     x26, x26, x27
+    adds    x26, x26, x27
+    b.cs    .lmi_bad
     b       .lmi_scan_ffn
 .lmi_scan_conv:
     add     x5, x5, #63
@@ -251,18 +280,26 @@ lfm3_model_init:
     /* in_proj [3*dim,dim] */
     mov     x27, #3
     mul     x27, x27, x9
+    umulh   x28, x27, x17
+    cbnz    x28, .lmi_bad
     mul     x27, x27, x17
     add     x5, x5, x27
     add     x5, x5, #63
     and     x5, x5, #-64
     /* taps [TAPS,dim] f32 */
     mov     x27, #LFM3_TAPS
+    umulh   x28, x27, x9
+    cbnz    x28, .lmi_bad
     mul     x27, x27, x9
+    lsr     x28, x27, #62
+    cbnz    x28, .lmi_bad
     lsl     x27, x27, #2
     add     x5, x5, x27
     add     x5, x5, #63
     and     x5, x5, #-64
     /* out_proj [dim,dim] */
+    umulh   x28, x9, x17
+    cbnz    x28, .lmi_bad
     mul     x27, x9, x17
     add     x5, x5, x27
     /* conv state */
