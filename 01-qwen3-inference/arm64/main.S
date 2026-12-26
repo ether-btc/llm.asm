@@ -66,6 +66,7 @@ _start:
     match   seed_opt, .Lseed
     match   rep_opt, .Lrep
     match   system_opt, .Lsystem
+    match   max_think_opt, .Lmax_think
     .ifdef THREADS
     match   threads_opt, .Lthreads
     .endif
@@ -160,6 +161,17 @@ _start:
     ldr     x9, [x19, #8]
     address x8, g_system
     str     x9, [x8]
+    b       .Lnext
+.Lmax_think:
+    address x8, g_max_think
+    ldr     x9, [x8]
+    cbnz    x9, .Lusage
+    ldr     x0, [x19, #8]
+    bl      decimal
+    cbnz    w2, .Lusage
+    cbz     x1, .Lusage
+    address x8, g_max_think
+    str     x1, [x8]
     b       .Lnext
 .Lcount:
     cbnz    x22, .Lusage
@@ -367,11 +379,61 @@ decode:
     movk    x8, #0x2, lsl #16
     cmp     x27, x8
     b.eq    .Ldone
+    /* think state tracking */
+    movz    x8, #0xE7E5
+    movk    x8, #0x1, lsl #16
+    cmp     x27, x8
+    b.eq    .Lthink_open_tok
+    movz    x8, #0x5073
+    movk    x8, #0x2, lsl #16
+    cmp     x27, x8
+    b.eq    .Lthink_open_tok
+    movz    x8, #0xE7E6
+    movk    x8, #0x1, lsl #16
+    cmp     x27, x8
+    b.eq    .Lthink_close_tok
+    movz    x8, #0x5074
+    movk    x8, #0x2, lsl #16
+    cmp     x27, x8
+    b.eq    .Lthink_close_tok
+    b       .Lthink_count
+.Lthink_open_tok:
+    address x8, g_in_think
+    mov     x9, #1
+    str     x9, [x8]
+    address x8, g_think_count
+    str     xzr, [x8]
+    b       .Lthink_count
+.Lthink_close_tok:
+    address x8, g_in_think
+    str     xzr, [x8]
+    address x8, g_think_count
+    str     xzr, [x8]
     /* stop on think block close: LFM3=124902 (</think>) */
     movz    x8, #0xE7E6
     movk    x8, #0x1, lsl #16
     cmp     x27, x8
     b.eq    .Ldone
+    movz    x8, #0x5074
+    movk    x8, #0x2, lsl #16
+    cmp     x27, x8
+    b.eq    .Ldone
+    b       .Lafter_think
+.Lthink_count:
+    address x8, g_in_think
+    ldr     x9, [x8]
+    cbz     x9, .Lafter_think
+    address x8, g_max_think
+    ldr     x10, [x8]
+    cbz     x10, .Lafter_think
+    address x8, g_think_count
+    ldr     x9, [x8]
+    add     x9, x9, #1
+    str     x9, [x8]
+    cmp     x9, x10
+    b.hs    .Ldone
+.Lafter_think:
+    /* stop on think block close already handled above */
     .ifdef TEXT
     cbz     x28, .Lids
     mov     x0, x20
@@ -816,6 +878,7 @@ topk_opt:   .asciz "--top-k"
 seed_opt:   .asciz "--seed"
 rep_opt:    .asciz "--repeat-penalty"
 system_opt: .asciz "--system"
+max_think_opt: .asciz "--max-think-tokens"
     .ifdef TEXT
 prompt_opt: .asciz "-p"
 raw_opt:    .asciz "--raw"
@@ -862,5 +925,8 @@ g_temp:    .quad 0          /* temperature * 100, 0=greedy */
 g_top_k:   .quad 0          /* 0=disabled */
 g_seed:    .quad 0
 g_rep_pen: .quad 0          /* repeat penalty * 100, 0=disabled */
+g_max_think: .quad 0        /* max tokens inside think block, 0=disabled */
+g_think_count: .quad 0      /* counter */
+g_in_think: .quad 0         /* state */
     .globl g_system
 g_system:  .quad 0          /* optional system prompt ptr */
