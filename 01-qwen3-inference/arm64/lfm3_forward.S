@@ -288,6 +288,13 @@ lfm3_model_init:
     cmp     x3, x28
     b.hi    .lmi_bad
     ldr     w8, [x5]
+    cmp     w8, #KIND_CONV
+    b.eq    .lmi_kind_ok
+    cmp     w8, #KIND_FULL
+    b.eq    .lmi_kind_ok
+    cmp     w8, #KIND_NEAR
+    b.ne    .lmi_bad
+.lmi_kind_ok:
     add     x5, x5, #64              /* skip kind+pad */
     lsr     x28, x9, #62
     cbnz    x28, .lmi_bad
