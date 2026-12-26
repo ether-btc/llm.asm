@@ -20,11 +20,18 @@ text_prompt:
     adrl    x8, g_model_arch
     ldr     w15, [x8]                  /* arch: 0=qwen3, 1=lfm3 */
     ldr     x4, [x0, #CTX_MMAP_BASE]
+    ldr     x8, [x0, #CTX_MMAP_SIZE]
     ldr     x9, [x4, #HDR_OFF_TOKENIZER]
+    cmp     x9, x8
+    b.hs    .Lbpe_fail
     add     x4, x4, x9
     ldr     x5, [x4, #TOKH_OFF_B2T]
+    cmp     x5, x8
+    b.hs    .Lbpe_fail
     add     x5, x4, x5                 /* b2t */
     ldr     x6, [x4, #TOKH_OFF_HT]
+    cmp     x6, x8
+    b.hs    .Lbpe_fail
     add     x6, x4, x6                 /* ht */
     ldr     x19, [x0, #CTX_VOCAB_SIZE] /* vocab */
     cbz     x19, .Lbpe_fail
@@ -182,11 +189,18 @@ text_chat_turn:
     mov     x24, x4                    /* capacity */
     mov     x23, xzr
     ldr     x4, [x19, #CTX_MMAP_BASE]
+    ldr     x8, [x19, #CTX_MMAP_SIZE]
     ldr     x9, [x4, #HDR_OFF_TOKENIZER]
+    cmp     x9, x8
+    b.hs    .Lct_fail
     add     x4, x4, x9
     ldr     x5, [x4, #TOKH_OFF_B2T]
+    cmp     x5, x8
+    b.hs    .Lct_fail
     add     x5, x4, x5
     ldr     x6, [x4, #TOKH_OFF_HT]
+    cmp     x6, x8
+    b.hs    .Lct_fail
     add     x6, x4, x6
     ldr     x19, [x19, #CTX_VOCAB_SIZE]
     cbz     x19, .Lct_fail
@@ -328,9 +342,16 @@ text_write:
     cmp     x1, x2
     b.hs    .Ltw_bad
     ldr     x3, [x0, #CTX_MMAP_BASE]
+    ldr     x9, [x0, #CTX_MMAP_SIZE]
     ldr     x4, [x3, #HDR_OFF_TOKENIZER]
+    cmp     x4, x9
+    b.hs    .Ltw_bad
     add     x3, x3, x4
     ldp     x4, x5, [x3, #TOKH_OFF_OFFSETS]
+    cmp     x4, x9
+    b.hs    .Ltw_bad
+    cmp     x5, x9
+    b.hs    .Ltw_bad
     add     x4, x3, x4
     add     x4, x4, x1, lsl #2
     ldp     w6, w7, [x4]
