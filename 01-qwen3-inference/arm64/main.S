@@ -184,7 +184,7 @@ _start:
     address x19, prompt
     mov     x0, x20
     /* Cap the arena before looking up the model's BPE tables. A byte
-     * needs at most one token plus the fixed 12-token chat wrapper. */
+     * needs at most one token plus the fixed chat wrapper (+system). */
     mov     x1, #0
 .Ltext_length:
     cmp     x1, #MAX_PROMPT_TOKENS
@@ -192,6 +192,18 @@ _start:
     ldrb    w8, [x21, x1]
     add     x1, x1, #1
     cbnz    w8, .Ltext_length
+    /* add system prompt length if present */
+    address x8, g_system
+    ldr     x8, [x8]
+    cbz     x8, .Ltext_nosys
+    mov     x9, #0
+.Lsys_len:
+    ldrb    w10, [x8, x9]
+    add     x9, x9, #1
+    cbnz    w10, .Lsys_len
+    add     x1, x1, x9
+    add     x1, x1, #8
+.Ltext_nosys:
     add     x1, x1, #11
     add     x1, x1, x22
     sub     x1, x1, #1
