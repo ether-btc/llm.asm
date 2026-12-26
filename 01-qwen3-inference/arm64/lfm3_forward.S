@@ -76,6 +76,8 @@ lfm3_model_init:
     ldr     x10, [x20, #LFM3_HDR_OFF_TOKENIZER]
     cmp     x10, x21
     b.hs    .lmi_bad
+    ldr     x10, [x20, #LFM3_HDR_OFF_LM_HEAD]
+    cbnz    x10, .lmi_bad
     stp     x20, x21, [x19, #CTX_MMAP_BASE]
     str     x20, [x19, #LFM3_CTX_MODEL_BASE]
     str     x21, [x19, #LFM3_CTX_MODEL_BYTES]
