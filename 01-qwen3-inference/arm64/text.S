@@ -34,13 +34,17 @@ text_prompt:
 
     cbnz    w22, .Lraw_encode
 
-    /* optional LFM3 system prompt */
-    cbz     w15, .Lno_sys
+    /* optional system prompt (LFM3 + Qwen3) */
     adrl    x8, g_system
     ldr     x8, [x8]
     cbz     x8, .Lno_sys
     /* emit <|im_start|>system\n */
+    cbnz    w15, .Lsys_lfm3
+    adr     x9, Lqwen3_system
+    b       .Lsys_hdr
+.Lsys_lfm3:
     adr     x9, Llfm3_system
+.Lsys_hdr:
     ldp     w10, w11, [x9]
     ldr     w12, [x9, #8]
     stp     w10, w11, [x21]
@@ -59,7 +63,12 @@ text_prompt:
     add     x21, x21, x0, lsl #2
     add     x23, x23, x0
     /* emit <|im_end|>\n */
+    cbnz    w15, .Lsys_end_lfm3
+    adr     x9, Lqwen3_im_end
+    b       .Lsys_end
+.Lsys_end_lfm3:
     adr     x9, Llfm3_im_end
+.Lsys_end:
     ldp     w10, w11, [x9]
     stp     w10, w11, [x21]
     add     x21, x21, #8
@@ -227,6 +236,10 @@ text_write:
     .balign 8
 Lfib:       .quad 0x9E3779B97F4A7C15
 Luser:      .long 151644, 872, 198
+/* <|im_start|>system\n */
+Lqwen3_system: .long 151644, 8948, 198
+/* <|im_end|>\n */
+Lqwen3_im_end: .long 151645, 198
 /* <|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n */
 Lassistant: .long 151645, 198, 151644, 77091, 198, 151667, 271, 151668, 271
 /* LFM3: <|im_start|>system\n */

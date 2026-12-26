@@ -3,7 +3,7 @@
 Status: **COMPLETE (Phase 1 LFM3 on Pi 500, pausable/resumable)** (2026-12-26)
 Owner: agent session on this Pi 500
 Last action: `--system` prompt support (`8f1c3cb`) + LFM3 `</think>` stop (`469dcde`) + system-prompt arena-size estimate fix (accounts for system string length). Qwen3 smoke PASS; LFM3 parity PASS.
-Next action (optional): LFM3 chat defaults to no-think (`<think></think>` prefill) for direct answers; `--think` opts in to reasoning. `--max-think-tokens N` remains as a hard cap. Also: Q4/decode kernel tuning, 4tok prefill, 64k soak.
+Next action (optional): Qwen3 `--system` supported in text_prompt. Multi-turn REPL attempted and reverted (KV/turn-state bug; needs careful design). Remaining: 4tok prefill / Q4+decode kernel tuning, richer multi-turn history, 64k soak (skipped).
 
 ## 0. Goal (exact)
 
