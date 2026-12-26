@@ -2,7 +2,7 @@
     .include "constants.inc"
     .text
     .globl text_prompt, text_write
-    .extern g_model_arch, g_system, g_no_think
+    .extern g_model_arch, g_system, g_think
 
 .macro adrl reg, sym
     adrp    \reg, \sym
@@ -111,11 +111,11 @@ text_prompt:
     add     x23, x23, #1
     subs    w9, w9, #1
     b.ne    .Lbpe_tail
-    /* optional no-think for LFM3: append <think></think> */
+    /* LFM3 default: append <think></think> unless --think */
     cbz     w15, .Ltail_done
-    adrl    x8, g_no_think
+    adrl    x8, g_think
     ldr     x8, [x8]
-    cbz     x8, .Ltail_done
+    cbnz    x8, .Ltail_done
     adr     x8, Llfm3_nothink
     ldp     w10, w11, [x8]
     stp     w10, w11, [x21]

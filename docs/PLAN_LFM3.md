@@ -3,7 +3,7 @@
 Status: **COMPLETE (Phase 1 LFM3 on Pi 500, pausable/resumable)** (2026-12-26)
 Owner: agent session on this Pi 500
 Last action: `--system` prompt support (`8f1c3cb`) + LFM3 `</think>` stop (`469dcde`) + system-prompt arena-size estimate fix (accounts for system string length). Qwen3 smoke PASS; LFM3 parity PASS.
-Next action (optional): for prompts where the model loops in hidden reasoning, `--no-think` appends the LFM3 empty-think prefill (`<think></think>`) so the model answers directly (pancake recipe: clean complete answer, 218 tokens, stopped naturally). `--max-think-tokens N` remains as a hard cap. Also: Q4/decode kernel tuning, 4tok prefill, 64k soak.
+Next action (optional): LFM3 chat defaults to no-think (`<think></think>` prefill) for direct answers; `--think` opts in to reasoning. `--max-think-tokens N` remains as a hard cap. Also: Q4/decode kernel tuning, 4tok prefill, 64k soak.
 
 ## 0. Goal (exact)
 

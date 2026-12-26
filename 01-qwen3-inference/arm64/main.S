@@ -54,6 +54,7 @@ _start:
     match   raw_opt, .Lraw
     .endif
     match   no_think_opt, .Lno_think
+    match   think_opt, .Lthink
     ldr     x1, [x19, #8]
     cbz     x1, .Lusage
     match   model_opt, .Lmodel
@@ -175,7 +176,12 @@ _start:
     str     x1, [x8]
     b       .Lnext
 .Lno_think:
-    address x8, g_no_think
+    address x8, g_think
+    str     xzr, [x8]
+    sub     x19, x19, #8
+    b       .Lnext
+.Lthink:
+    address x8, g_think
     mov     x9, #1
     str     x9, [x8]
     sub     x19, x19, #8
@@ -224,11 +230,8 @@ _start:
     add     x1, x1, #8
 .Ltext_nosys:
     add     x1, x1, #11
-    address x8, g_no_think
-    ldr     x8, [x8]
-    cbz     x8, 1f
+    /* LFM3 default no-think adds 2 tokens */
     add     x1, x1, #2
-1:
     add     x1, x1, x22
     sub     x1, x1, #1
     bl      model_init
@@ -892,6 +895,7 @@ rep_opt:    .asciz "--repeat-penalty"
 system_opt: .asciz "--system"
 max_think_opt: .asciz "--max-think-tokens"
 no_think_opt: .asciz "--no-think"
+think_opt:    .asciz "--think"
     .ifdef TEXT
 prompt_opt: .asciz "-p"
 raw_opt:    .asciz "--raw"
@@ -913,7 +917,7 @@ threads_opt: .asciz "-t"
 worker_error: .asciz "error: cannot create worker thread\n"
     .endif
     .ifdef TEXT
-usage:      .asciz "usage: asm-llm -m MODEL (-p TEXT [--raw] | --tokens ID[,ID...] --print-tokens) -n COUNT [--temp N] [--top-k N] [--seed N] [--repeat-penalty N] [--system TEXT] [--no-think] [--max-think-tokens N]\n"
+usage:      .asciz "usage: asm-llm -m MODEL (-p TEXT [--raw] | --tokens ID[,ID...] --print-tokens) -n COUNT [--temp N] [--top-k N] [--seed N] [--repeat-penalty N] [--system TEXT] [--think] [--max-think-tokens N]\n"
     .else
     .ifdef THREADS
 usage:      .asciz "usage: asm-llm [-t 1..16] -m MODEL --tokens ID[,ID...] -n COUNT --print-tokens\n"
@@ -941,7 +945,7 @@ g_rep_pen: .quad 0          /* repeat penalty * 100, 0=disabled */
 g_max_think: .quad 0        /* max tokens inside think block, 0=disabled */
 g_think_count: .quad 0      /* counter */
 g_in_think: .quad 0         /* state */
-    .globl g_no_think
-g_no_think: .quad 0         /* append empty think block */
+    .globl g_think
+g_think: .quad 0            /* opt-in: allow thinking */
     .globl g_system
 g_system:  .quad 0          /* optional system prompt ptr */
