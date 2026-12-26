@@ -253,3 +253,9 @@ cd /mnt/usb32/omp-work && git clone --depth 1 https://github.com/alesha-pro/llm.
 - `398f76e`: real four-wide Q4 matmul and FFN prefill; `3be305b`: four-wide attention and convolution projections. KV-cache and convolution state updates remain sequential in token order.
 - Verification: kernel parity against 2tok (K=64/128/192/256, baseline and DOTPROD); LFM3 parity 9 cases including 4–8-token prefills; Qwen3 smoke 7 prompts / 56 token IDs; loader guards 103 reject / 21 no-crash.
 - Bounded benchmark: same 32-token input, QAD-Q4_0 model, `-t 4`, identical DOTPROD/THREADS/TEXT/PREFILL build flags, 8 generated tokens. Five alternating runs after one warm-up per version: 2tok `c130375` median 3184 ms (10.05 tokens/s); 4tok `3be305b` median 2654 ms (12.06 tokens/s). Prefill latency fell 16.6%; throughput rose 20.0%. Generated token IDs matched. This is a short-prompt measurement, not a long-context benchmark.
+
+### Next priorities
+1. Compare 4tok against 2tok on deterministic inputs at the operator/state level: hidden states, convolution state, and KV cache after multiple blocks and 1–3-token tails.
+2. Run a bounded parity test across the sliding-window boundary at position 256; no 64k soak.
+3. Benchmark longer prefills at a few practical prompt lengths, alternating 2tok and 4tok runs. The measured 20% throughput gain applies only to the 32-token case.
+4. Resume the scoped loader-hardening review, fixing concrete validation gaps one at a time.
