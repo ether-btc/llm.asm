@@ -608,8 +608,18 @@ decode:
     cbz     w6, .Ldo_reset
     ldrb    w7, [x5], #1
     cmp     w6, w7
-    b.ne    .Lbuild_turn
+    b.ne    .Lchk_stats
     b       .Lchk_reset_loop
+.Lchk_stats:
+    adr     x4, chat_stats
+    address x5, chat_in
+.Lchk_stats_loop:
+    ldrb    w6, [x4], #1
+    cbz     w6, .Ldo_stats
+    ldrb    w7, [x5], #1
+    cmp     w6, w7
+    b.ne    .Lbuild_turn
+    b       .Lchk_stats_loop
 .Ldo_reset:
     address x8, g_init_prompt_len
     ldr     x23, [x8]
@@ -651,6 +661,23 @@ decode:
     .endif
     mov     x0, #1
     address x1, chat_reset_msg
+    bl      write_cstr
+    b       .Lchat_prompt
+.Ldo_stats:
+    mov     x0, #2
+    address x1, stats_lbl
+    bl      write_cstr
+    mov     x0, #2
+    add     x1, x23, x26
+    bl      write_u64
+    mov     x0, #2
+    address x1, stats_max_lbl
+    bl      write_cstr
+    mov     x0, #2
+    mov     x1, #MAX_PROMPT_TOKENS
+    bl      write_u64
+    mov     x0, #2
+    address x1, newline
     bl      write_cstr
     b       .Lchat_prompt
 .Lbuild_turn:
@@ -1103,8 +1130,11 @@ prompt_tok_lbl: .asciz " PROMPT_TOKENS:"
 chat_prompt: .asciz "\n> "
 chat_exit: .asciz "/exit"
 chat_reset: .asciz "/reset"
+chat_stats: .asciz "/stats"
 chat_reset_msg: .asciz "[reset]\n"
 chat_ctx_full: .asciz "\n[chat] context full, exiting\n"
+stats_lbl: .asciz "[stats] tokens="
+stats_max_lbl: .asciz " max_prompt="
 
     .ifdef BAREMETAL
 usage:      .asciz "error: invalid token CSV or generation count\n"

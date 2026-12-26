@@ -43,7 +43,7 @@ Multi-turn REPL (stdin, line-by-line):
 Notes:
 - LFM3 chat defaults to no-think (`<think></think>` prefill) for direct answers; pass `--think` to opt in.
 - `--max-think-tokens N` caps hidden reasoning when thinking is enabled.
-- `--chat` commands: `/reset` (rewind to initial prompt/KV position), `/exit` or EOF.
+- `--chat` commands: `/reset` (rewind to initial prompt/KV position), `/stats` (context usage), `/exit` or EOF.
 - Chat exits cleanly near the 8192-token prompt buffer limit.
 - `--raw` prints raw prompt completion (no chat wrapper).
 - Build flags: `DOTPROD=1` for sdot kernels, `THREADS=1` enables `-t N`, `PREFILL=1` enables batched prefill, `TEXT=1` enables `-p`.
