@@ -53,6 +53,7 @@ _start:
     .ifdef TEXT
     match   raw_opt, .Lraw
     .endif
+    match   no_think_opt, .Lno_think
     ldr     x1, [x19, #8]
     cbz     x1, .Lusage
     match   model_opt, .Lmodel
@@ -173,6 +174,12 @@ _start:
     address x8, g_max_think
     str     x1, [x8]
     b       .Lnext
+.Lno_think:
+    address x8, g_no_think
+    mov     x9, #1
+    str     x9, [x8]
+    sub     x19, x19, #8
+    b       .Lnext
 .Lcount:
     cbnz    x22, .Lusage
     ldr     x0, [x19, #8]
@@ -217,6 +224,11 @@ _start:
     add     x1, x1, #8
 .Ltext_nosys:
     add     x1, x1, #11
+    address x8, g_no_think
+    ldr     x8, [x8]
+    cbz     x8, 1f
+    add     x1, x1, #2
+1:
     add     x1, x1, x22
     sub     x1, x1, #1
     bl      model_init
@@ -879,6 +891,7 @@ seed_opt:   .asciz "--seed"
 rep_opt:    .asciz "--repeat-penalty"
 system_opt: .asciz "--system"
 max_think_opt: .asciz "--max-think-tokens"
+no_think_opt: .asciz "--no-think"
     .ifdef TEXT
 prompt_opt: .asciz "-p"
 raw_opt:    .asciz "--raw"
@@ -928,5 +941,7 @@ g_rep_pen: .quad 0          /* repeat penalty * 100, 0=disabled */
 g_max_think: .quad 0        /* max tokens inside think block, 0=disabled */
 g_think_count: .quad 0      /* counter */
 g_in_think: .quad 0         /* state */
+    .globl g_no_think
+g_no_think: .quad 0         /* append empty think block */
     .globl g_system
 g_system:  .quad 0          /* optional system prompt ptr */
