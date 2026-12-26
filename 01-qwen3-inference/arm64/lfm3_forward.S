@@ -126,6 +126,21 @@ lfm3_model_init:
     ldr     x9, [x20, #LFM3_HDR_OFF_EMBED]
     cmp     x9, x21
     b.hs    .lmi_bad
+    /* embed end: vocab * q6k_row_bytes(dim) */
+    ldr     x10, [x19, #CTX_DIM]
+    lsr     x11, x10, #8             /* dim / 256 */
+    mov     x12, #210
+    umulh   x28, x11, x12
+    cbnz    x28, .lmi_bad
+    mul     x11, x11, x12            /* row bytes */
+    ldr     x12, [x19, #CTX_VOCAB_SIZE]
+    umulh   x28, x11, x12
+    cbnz    x28, .lmi_bad
+    mul     x11, x11, x12            /* vocab * row bytes */
+    adds    x11, x11, x9
+    b.cs    .lmi_bad
+    cmp     x11, x21
+    b.hi    .lmi_bad
     add     x9, x20, x9
     str     x9, [x19, #CTX_EMB_PTR]
     ldr     x9, [x20, #LFM3_HDR_OFF_LAYERS]
