@@ -5,10 +5,17 @@
     .text
     .globl text_prompt, text_write
 
+.macro adrl reg, sym
+    adrp    \reg, \sym
+    add     \reg, \reg, :lo12:\sym
+.endm
+
 /* x0 = context, x1 = NUL-terminated prompt, x2 = MAX_PROMPT_TOKENS
  * uint32 slots, w3 = raw. Return token count or zero on error.
  * Clobbers x0-x17 and NZCV. */
 text_prompt:
+    adrl    x8, g_model_arch
+    ldr     w15, [x8]                  /* arch: 0=qwen3, 1=lfm3 */
     ldr     x4, [x0, #CTX_MMAP_BASE]
     ldr     x5, [x4, #HDR_OFF_TOKENIZER]
     add     x4, x4, x5
@@ -19,9 +26,20 @@ text_prompt:
     ldr     x0, [x0, #CTX_VOCAB_SIZE]
     mov     x7, #MAX_PROMPT_TOKENS
     cbnz    w3, .Lbpe_init
+    cbnz    w15, .Llfm3_prompt
+    /* Qwen3: <|im_start|>user\n */
     sub     x7, x7, #12
-    /* <|im_start|>user\n */
     adr     x8, Luser
+    ldp     w9, w10, [x8]
+    ldr     w11, [x8, #8]
+    stp     w9, w10, [x2]
+    str     w11, [x2, #8]
+    add     x2, x2, #12
+    b       .Lbpe_init
+.Llfm3_prompt:
+    /* LFM3: <|im_start|>user\n */
+    sub     x7, x7, #12                /* reserve room for tail */
+    adr     x8, Llfm3_user
     ldp     w9, w10, [x8]
     ldr     w11, [x8, #8]
     stp     w9, w10, [x2]
@@ -97,7 +115,14 @@ text_prompt:
     mov     x0, x4
     cbnz    w3, .Lbpe_ret
     add     x2, x2, x4, lsl #2
+    adrl    x8, g_model_arch
+    ldr     w8, [x8]
+    cbnz    w8, .Llfm3_tail
     adr     x8, Lassistant
+    mov     w9, #9
+    b       .Lbpe_tail
+.Llfm3_tail:
+    adr     x8, Llfm3_assistant
     mov     w9, #9
 .Lbpe_tail:
     ldr     w10, [x8], #4
@@ -133,3 +158,7 @@ Lfib:       .quad 0x9E3779B97F4A7C15
 Luser:      .long 151644, 872, 198
 /* <|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n */
 Lassistant: .long 151645, 198, 151644, 77091, 198, 151667, 271, 151668, 271
+/* LFM3: <|im_start|>user\n */
+Llfm3_user: .long 124899, 5922, 207
+/* LFM3: <|im_end|>\n<|im_start|>assistant\n<think>\n</think>\n */
+Llfm3_assistant: .long 124900, 207, 124899, 63514, 207, 124901, 207, 124902, 207

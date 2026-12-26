@@ -150,8 +150,31 @@ model_init:
     b.eq    .mi_check
     .endif
     cmp     w9, #ASMBIN_VERSION_V2
-    b.ne    .mi_err_badhdr
+    b.eq    .mi_check
+    cmp     w9, #ASMBIN_VERSION_V7
+    b.eq    .mi_lfm3
+    b       .mi_err_badhdr
+.mi_lfm3:
+    mov     w9, #ARCH_LFM3
+    adrl    x10, g_model_arch
+    str     x9, [x10]
+    mov     x0, x20                     /* base */
+    mov     x1, x21                     /* file size */
+    mov     x2, x22                     /* max_seq_override */
+    mov     x3, x19                     /* ctx */
+    bl      lfm3_model_init
+    cbz     x0, .mi_ret
+    /* lfm3_model_init failed; unmap and return error */
+    mov     x19, x0                     /* save error */
+    mov     x0, x20
+    mov     x1, x21
+    bl      sys_munmap
+    mov     x0, x19
+    b       .mi_ret
 .mi_check:
+    mov     w9, #ARCH_QWEN3
+    adrl    x10, g_model_arch
+    str     x9, [x10]
     mov     x0, x20                         /* base */
     mov     x1, x21                         /* file size */
     bl      model_check
@@ -808,6 +831,15 @@ model_free:
 /* In PREFILL builds x0 points to x3 validated token IDs (1..4).
  * x19 steps through lane contexts in increasing position order. */
 transformer_forward:
+    adrl    x9, g_model_arch
+    ldr     w9, [x9]
+    cbz     w9, .tf_qwen3
+    /* LFM3: reshuffle (token, pos, compute_logits) -> (ctx, token, pos) */
+    mov     x2, x1
+    mov     x1, x0
+    adrl    x0, g_ctx
+    b       lfm3_forward
+.tf_qwen3:
     stp     x19, x20, [sp, #-TF_FRAME]!
     stp     x21, x22, [sp, #16]
     stp     x23, x24, [sp, #32]
@@ -1469,9 +1501,9 @@ me_tokoffs:
     .balign 64
 g_ctx:
     .ifdef PREFILL
-    .space CTX_SIZE * PREFILL_WIDTH
+    .space LFM3_CTX_SIZE * PREFILL_WIDTH
     .else
-    .space CTX_SIZE
+    .space LFM3_CTX_SIZE
     .endif
 
     .align 3

@@ -428,6 +428,7 @@ mc_f:
     .endif
     .align 4
 mc_d:
+    constant D_ZERO_PAD,   mc_d, double,  0.0
     constant D_ONE,        mc_d, double,  1.0
     constant D_HALF,       mc_d, double,  0.5
     constant D_SQRT2,      mc_d, double,  1.4142135623730951

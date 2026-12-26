@@ -5,7 +5,7 @@ ARM_ASFLAGS := -march=armv8-a
 QEMU_CPU := cortex-a72
 ifeq ($(DOTPROD),1)
 ARM_BUILD := build/dotprod
-ARM_ASFLAGS := -march=armv8-a+dotprod --defsym DOTPROD=1
+ARM_ASFLAGS := -march=armv8.2-a+dotprod --defsym DOTPROD=1
 QEMU_CPU := max
 endif
 

@@ -47,13 +47,11 @@
 .equ HDR_FLAG_QK_NORM,      2
 .equ HDR_FLAG_FP16_SCALES,  4
 
-    .ifdef Q4
 .equ ASMBIN_VERSION_V4,     4
 .equ HDR_FLAG_Q4_LAYERS,    8
 .equ HDR_FLAG_Q4_EMBED,     16
 .equ HDR_Q4_MASK,           120
 .equ CTX_Q4_MASK,           344
-    .endif
 
 .equ HDR_MAGIC,             0
 .equ HDR_VERSION,           4
@@ -141,3 +139,66 @@
 .equ CTX_LANE_STRIDE,       336
     .endif
 .equ CTX_SIZE,              384
+
+/* --- LFM3 (v7 .asmbin) additions (M2.1) --- */
+/* Version/flags follow pi5 reference (d11cc7e). */
+.equ ASMBIN_VERSION_V7,     7
+.equ HDR_FLAG_Q4_LAYERS_V7, 64         /* v7: Q4 layers bit in flags (reference FLAGS=79 includes this) */
+.equ HDR_OFF_ROT,           88          /* v7 reuses v2 layer_stride slot for rotations offset */
+.equ HDR_OFF_HEAD,          120         /* v15 MTP head offset slot (0 for plain v7) */
+
+/* LFM3 layer kinds (first u32 of each layer block, followed by 60B zero pad) */
+.equ KIND_CONV,             0
+.equ KIND_FULL,             1           /* full attention */
+.equ KIND_NEAR,             2           /* sliding-window attention */
+.equ LFM3_WINDOW,           256
+.equ LFM3_TAPS,             7
+
+/* LFM3 tokenizer extra table offsets (v6-style tokenizer section) */
+.equ TOKH_OFF_CLS,          32          /* codepoint class table offset */
+.equ TOKH_OFF_VT,           40          /* whole-piece FNV-1a table offset */
+.equ LFM3_CLS_PAGES,        0x2200
+.equ LFM3_VT_MASK,          0x3FFFF
+.equ LFM3_C_OTHER,          0
+.equ LFM3_C_LETTER,         1
+.equ LFM3_C_NUMBER,         2
+.equ LFM3_C_WHITE,          3
+.equ LFM3_C_NEWLINE,        4
+
+/* LFM3 special token ids (from config/model card) */
+.equ LFM3_TOK_BOS,          124894
+.equ LFM3_TOK_EOS,          124900      /* <|im_end|> / generation stop */
+.equ LFM3_TOK_PAD,          124893
+.equ LFM3_TOK_IM_START,     124899
+.equ LFM3_TOK_IM_END,       124900
+.equ LFM3_TOK_THINK_START,  124901
+.equ LFM3_TOK_THINK_END,    124902
+.equ LFM3_TOK_USER,         5922
+.equ LFM3_TOK_ASSISTANT,    63514
+.equ LFM3_TOK_NL,           207
+
+/* LFM3 context extensions (appended after Phase 1 CTX block; used by lfm3_forward.S).
+ * Phase 1 Qwen3 CTX_SIZE remains 384. LFM3 uses a larger context; lfm3 init
+ * allocates LFM3_CTX_SIZE. Offsets >= 384 are LFM3-only. */
+.equ LFM3_CTX_MODEL_BASE,   384         /* pointer to mapped .asmbin base */
+.equ LFM3_CTX_MODEL_BYTES,  392
+.equ LFM3_CTX_OFF_ROT,      400         /* u64 offset/pointer to rotations */
+.equ LFM3_CTX_COS_FULL,     408         /* ptr: FULL rotation cos table */
+.equ LFM3_CTX_SIN_FULL,     416
+.equ LFM3_CTX_COS_NEAR,     424         /* ptr: NEAR (sliding) rotation cos table */
+.equ LFM3_CTX_SIN_NEAR,     432
+.equ LFM3_CTX_LAYER_META,   440         /* ptr: per-layer metadata array */
+.equ LFM3_CTX_CONV_STATE,   448         /* ptr: conv state ring buffers */
+.equ LFM3_CTX_KV_STATE,     456         /* ptr: KV cache base (full+sliding layout decided in M3) */
+.equ LFM3_CTX_TOK_CLS,      464         /* ptr: tokenizer class table */
+.equ LFM3_CTX_TOK_VT,       472         /* ptr: tokenizer whole-token table */
+.equ LFM3_CTX_WORK_A,       480         /* scratch ptr */
+.equ LFM3_CTX_WORK_B,       488         /* scratch ptr */
+.equ LFM3_CTX_SEQ_POS,      496         /* current sequence position (u64) */
+.equ LFM3_CTX_MAX_GEN,      504         /* runtime max generation cap */
+.equ LFM3_CTX_ARCH,         512         /* u32 arch id: 0=qwen3, 1=lfm3 */
+.equ LFM3_CTX_PAD0,         516
+.equ LFM3_CTX_SIZE,         1024        /* BSS allocation for LFM3 context */
+
+.equ ARCH_QWEN3,            0
+.equ ARCH_LFM3,             1
