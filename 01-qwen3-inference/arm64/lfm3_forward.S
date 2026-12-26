@@ -496,6 +496,20 @@ lfm3_model_init:
     adds    x26, x26, x27, lsl #5
     b.cs    .lmi_bad
     add     x26, x26, #262144
+    /* Four convolution projections and attention K/V lane buffers. */
+    ldr     x27, [x19, #CTX_DIM]
+    add     x27, x27, x27, lsl #1
+    adds    x26, x26, x27, lsl #4
+    b.cs    .lmi_bad
+    ldr     x27, [x19, #CTX_N_KV_HEADS]
+    ldr     x28, [x19, #CTX_HEAD_DIM]
+    mul     x27, x27, x28
+    ldr     x28, [x19, #CTX_N_HEADS]
+    cmp     x27, x28
+    csel    x28, x27, x28, hs
+    add     x27, x27, x28
+    adds    x26, x26, x27, lsl #4
+    b.cs    .lmi_bad
     add     x26, x26, #63
     and     x26, x26, #-64
     /* sanity: reject obviously overflowed/too-small arena */
@@ -630,6 +644,31 @@ lfm3_model_init:
     add     x17, x17, #1
     cmp     x17, #4
     b.lo    .lmi_4_buffers
+    adrl    x11, lfm3_4_conv
+    adrl    x12, lfm3_4_att_k
+    adrl    x13, lfm3_4_att_v
+    ldr     x9, [x19, #CTX_DIM]
+    add     x9, x9, x9, lsl #1
+    lsl     x9, x9, #2
+    ldr     x10, [x19, #CTX_N_KV_HEADS]
+    ldr     x14, [x19, #CTX_HEAD_DIM]
+    mul     x10, x10, x14
+    ldr     x14, [x19, #CTX_N_HEADS]
+    cmp     x10, x14
+    csel    x14, x10, x14, hs
+    lsl     x10, x10, #2
+    lsl     x14, x14, #2
+    mov     x17, #0
+.lmi_4_operator_buffers:
+    str     x28, [x11, x17, lsl #3]
+    add     x28, x28, x9
+    str     x28, [x12, x17, lsl #3]
+    add     x28, x28, x14
+    str     x28, [x13, x17, lsl #3]
+    add     x28, x28, x10
+    add     x17, x17, #1
+    cmp     x17, #4
+    b.lo    .lmi_4_operator_buffers
     ldr     x13, [x19, #CTX_N_LAYERS]
     /* layer meta block */
     mov     x27, #LFM3_LM_SIZE
@@ -1537,8 +1576,8 @@ lfm3_forward_2tok:
     ldp     x29, x30, [sp], #160
     ret
 
-/* Four lanes: ctx, token pointer, first position, compute_logits. Stateful
- * operators run in position order; independent FFN projections share weights. */
+/* Four lanes: ctx, token pointer, first position, compute_logits. Projections
+ * share weights across lanes; stateful operators run in position order. */
     .globl lfm3_forward_4tok
 lfm3_forward_4tok:
     stp     x29, x30, [sp, #-112]!
@@ -1580,31 +1619,18 @@ lfm3_forward_4tok:
     ldr     x25, [x19, #LFM3_CTX_LAYER_META]
     mov     x9, #LFM3_LM_SIZE
     madd    x25, x24, x9, x25
-    mov     x23, #0
-.l4_operator:
-    adrl    x9, lfm3_4_x
-    ldr     x9, [x9, x23, lsl #3]
-    str     x9, [x19, #CTX_BUF_X]
     ldr     w3, [x25, #LFM3_LM_KIND]
     mov     x0, x19
     mov     x1, x25
-    add     x2, x21, x23
+    mov     x2, x21
     cmp     w3, #KIND_CONV
     b.eq    .l4_conv
-    cmp     w3, #KIND_FULL
-    b.eq    .l4_attn
-    cmp     w3, #KIND_NEAR
-    b.ne    .l4_operator_done
-.l4_attn:
-    mov     x4, x24
-    bl      lfm3_attn_op
+    bl      lfm3_attn_4tok
     b       .l4_operator_done
 .l4_conv:
-    bl      lfm3_conv_op
+    adrl    x3, lfm3_4_conv
+    bl      lfm3_conv_4tok
 .l4_operator_done:
-    add     x23, x23, #1
-    cmp     x23, #4
-    b.lo    .l4_operator
     mov     x23, #0
 .l4_norm2:
     adrl    x9, lfm3_4_xb
@@ -1884,6 +1910,190 @@ lfm3_forward:
     ldp     x29, x30, [sp], #112
     ret
 
+
+/* lfm3_attn_4tok(ctx=x0, meta=x1, first_pos=x2, kind=w3)
+ * Operates on lfm3_4_x[0..3], preserving their residuals. Q/K/V, gate,
+ * and output projections are four-wide; cache updates and attention are
+ * performed in position order. Temporarily replaces ctx Q/K/V/output
+ * pointers and restores them before returning.
+ * Scratch: lfm3_4_att_k[4] has max(kv_dim,n_heads) floats per lane;
+ * lfm3_4_att_v[4] has kv_dim floats per lane.
+ */
+lfm3_attn_4tok:
+    stp     x29, x30, [sp, #-160]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    stp     x27, x28, [sp, #80]
+    mov     x19, x0
+    mov     x20, x1
+    mov     x21, x2
+    mov     w22, w3
+    ldr     x9, [x19, #CTX_BUF_Q]
+    ldr     x10, [x19, #CTX_BUF_ATT_OUT]
+    stp     x9, x10, [sp, #96]
+    ldr     x9, [x19, #LFM3_CTX_WORK_A]
+    ldr     x10, [x19, #LFM3_CTX_WORK_B]
+    stp     x9, x10, [sp, #112]
+
+    mov     x23, #0
+.la4_norm0:
+    adrl    x9, lfm3_4_xb
+    ldr     x0, [x9, x23, lsl #3]
+    adrl    x9, lfm3_4_x
+    ldr     x1, [x9, x23, lsl #3]
+    ldr     x2, [x20, #LFM3_LM_NORM0]
+    ldr     x3, [x19, #CTX_DIM]
+    ldr     s0, [x19, #CTX_RMS_EPS]
+    bl      rmsnorm
+    add     x23, x23, #1
+    cmp     x23, #4
+    b.lo    .la4_norm0
+
+    ldr     x0, [x20, #LFM3_LM_W2]
+    adrl    x1, lfm3_4_xb
+    adrl    x2, lfm3_4_out
+    ldr     x3, [x19, #CTX_DIM]
+    mov     x4, x3
+    bl      lfm3_q4_matmul_4
+    ldr     x0, [x20, #LFM3_LM_W3]
+    adrl    x1, lfm3_4_xb
+    adrl    x2, lfm3_4_att_k
+    ldr     x3, [x19, #CTX_KV_DIM]
+    ldr     x4, [x19, #CTX_DIM]
+    bl      lfm3_q4_matmul_4
+    ldr     x0, [x20, #LFM3_LM_W4]
+    adrl    x1, lfm3_4_xb
+    adrl    x2, lfm3_4_att_v
+    ldr     x3, [x19, #CTX_KV_DIM]
+    ldr     x4, [x19, #CTX_DIM]
+    bl      lfm3_q4_matmul_4
+
+    mov     x23, #0
+.la4_token:
+    adrl    x9, lfm3_4_out
+    ldr     x24, [x9, x23, lsl #3]
+    adrl    x9, lfm3_4_att_k
+    ldr     x25, [x9, x23, lsl #3]
+    adrl    x9, lfm3_4_att_v
+    ldr     x9, [x9, x23, lsl #3]
+    str     x24, [x19, #CTX_BUF_Q]
+    str     x24, [x19, #CTX_BUF_ATT_OUT]
+    str     x25, [x19, #LFM3_CTX_WORK_A]
+    str     x9, [x19, #LFM3_CTX_WORK_B]
+
+    mov     x26, x24
+    ldr     x27, [x19, #CTX_N_HEADS]
+    ldr     x28, [x19, #CTX_HEAD_DIM]
+.la4_qnorm:
+    mov     x0, x26
+    mov     x1, x26
+    ldr     x2, [x20, #LFM3_LM_W0]
+    mov     x3, x28
+    ldr     s0, [x19, #CTX_RMS_EPS]
+    bl      rmsnorm
+    add     x26, x26, x28, lsl #2
+    subs    x27, x27, #1
+    b.ne    .la4_qnorm
+    mov     x26, x25
+    ldr     x27, [x19, #CTX_N_KV_HEADS]
+.la4_knorm:
+    mov     x0, x26
+    mov     x1, x26
+    ldr     x2, [x20, #LFM3_LM_W1]
+    mov     x3, x28
+    ldr     s0, [x19, #CTX_RMS_EPS]
+    bl      rmsnorm
+    add     x26, x26, x28, lsl #2
+    subs    x27, x27, #1
+    b.ne    .la4_knorm
+
+    mov     x0, x19
+    mov     x1, x24
+    ldr     x2, [x19, #CTX_N_HEADS]
+    add     x3, x21, x23
+    mov     w4, w22
+    bl      lfm3_rope
+    mov     x0, x19
+    mov     x1, x25
+    ldr     x2, [x19, #CTX_N_KV_HEADS]
+    add     x3, x21, x23
+    mov     w4, w22
+    bl      lfm3_rope
+    mov     x0, x19
+    mov     x1, x20
+    add     x2, x21, x23
+    bl      lfm3_kv_store
+    /* The core finishes scoring each head before overwriting that Q head. */
+    mov     x0, x19
+    mov     x1, x20
+    add     x2, x21, x23
+    mov     w3, w22
+    bl      lfm3_attn_core
+    add     x23, x23, #1
+    cmp     x23, #4
+    b.lo    .la4_token
+
+    /* K is dead after the last cache update and can hold the per-head gates. */
+    ldr     x0, [x20, #LFM3_LM_CONV_STATE]
+    adrl    x1, lfm3_4_xb
+    adrl    x2, lfm3_4_att_k
+    ldr     x3, [x19, #CTX_N_HEADS]
+    ldr     x4, [x19, #CTX_DIM]
+    bl      lfm3_q4_matmul_4
+    mov     x23, #0
+.la4_gate:
+    adrl    x9, lfm3_4_out
+    ldr     x0, [x9, x23, lsl #3]
+    adrl    x9, lfm3_4_att_k
+    ldr     x1, [x9, x23, lsl #3]
+    ldr     x2, [x19, #CTX_N_HEADS]
+    ldr     x3, [x19, #CTX_HEAD_DIM]
+    bl      lfm3_apply_gate
+    add     x23, x23, #1
+    cmp     x23, #4
+    b.lo    .la4_gate
+
+    ldr     x0, [x20, #LFM3_LM_OUT_PROJ]
+    adrl    x1, lfm3_4_out
+    adrl    x2, lfm3_4_xb
+    ldr     x3, [x19, #CTX_DIM]
+    mov     x4, x3
+    bl      lfm3_q4_matmul_4
+    mov     x23, #0
+.la4_residual:
+    adrl    x9, lfm3_4_xb
+    ldr     x0, [x9, x23, lsl #3]
+    mov     x1, x0
+    ldr     x2, [x20, #LFM3_LM_NORM1]
+    ldr     x3, [x19, #CTX_DIM]
+    ldr     s0, [x19, #CTX_RMS_EPS]
+    bl      rmsnorm
+    adrl    x9, lfm3_4_x
+    ldr     x0, [x9, x23, lsl #3]
+    adrl    x9, lfm3_4_xb
+    ldr     x1, [x9, x23, lsl #3]
+    ldr     x2, [x19, #CTX_DIM]
+    bl      vec_add_f32
+    add     x23, x23, #1
+    cmp     x23, #4
+    b.lo    .la4_residual
+
+    ldp     x9, x10, [sp, #96]
+    str     x9, [x19, #CTX_BUF_Q]
+    str     x10, [x19, #CTX_BUF_ATT_OUT]
+    ldp     x9, x10, [sp, #112]
+    str     x9, [x19, #LFM3_CTX_WORK_A]
+    str     x10, [x19, #LFM3_CTX_WORK_B]
+    ldp     x27, x28, [sp, #80]
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #160
+    ret
 
 /* lfm3_attn_op(ctx=x0, meta=x1, pos=x2, kind=w3, layer_idx=x4)
  * Full/sliding attention (single token). Uses fp16 KV cache.
@@ -2407,9 +2617,86 @@ dot_f32_f16:
 .dff_done:
     ret
 
-/* lfm3_conv_op(ctx=x0, meta=x1, pos=x2)
- * Short conv block (LFM3). in_proj -> depthwise conv (TAPS=7) -> out_proj.
+/* lfm3_conv_4tok(ctx=x0, meta=x1, first_pos=x2, projection_ptrs=x3)
+ * projection_ptrs points to four independent 3*dim-float scratch buffers.
+ * Uses the existing four-lane X, XB and OUT buffers; updates X in place.
+ * Conv state is advanced in lane order, from first_pos through first_pos+3.
  */
+lfm3_conv_4tok:
+    stp     x29, x30, [sp, #-64]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    mov     x19, x0
+    mov     x20, x1
+    mov     x21, x2
+    mov     x22, x3
+    mov     x23, #0
+.lc4_norm0:
+    adrl    x9, lfm3_4_xb
+    ldr     x0, [x9, x23, lsl #3]
+    adrl    x9, lfm3_4_x
+    ldr     x1, [x9, x23, lsl #3]
+    ldr     x2, [x20, #LFM3_LM_NORM0]
+    ldr     x3, [x19, #CTX_DIM]
+    ldr     s0, [x19, #CTX_RMS_EPS]
+    bl      rmsnorm
+    add     x23, x23, #1
+    cmp     x23, #4
+    b.lo    .lc4_norm0
+
+    ldr     x0, [x20, #LFM3_LM_W0]
+    adrl    x1, lfm3_4_xb
+    mov     x2, x22
+    ldr     x4, [x19, #CTX_DIM]
+    add     x3, x4, x4, lsl #1
+    bl      lfm3_q4_matmul_4
+
+    mov     x23, #0
+.lc4_core:
+    mov     x0, x19
+    mov     x1, x20
+    add     x2, x21, x23
+    ldr     x3, [x22, x23, lsl #3]
+    adrl    x9, lfm3_4_out
+    ldr     x4, [x9, x23, lsl #3]
+    bl      lfm3_conv_core
+    add     x23, x23, #1
+    cmp     x23, #4
+    b.lo    .lc4_core
+
+    ldr     x0, [x20, #LFM3_LM_W2]
+    adrl    x1, lfm3_4_out
+    adrl    x2, lfm3_4_xb
+    ldr     x3, [x19, #CTX_DIM]
+    mov     x4, x3
+    bl      lfm3_q4_matmul_4
+
+    mov     x23, #0
+.lc4_residual:
+    adrl    x9, lfm3_4_xb
+    ldr     x0, [x9, x23, lsl #3]
+    mov     x1, x0
+    ldr     x2, [x20, #LFM3_LM_NORM1]
+    ldr     x3, [x19, #CTX_DIM]
+    ldr     s0, [x19, #CTX_RMS_EPS]
+    bl      rmsnorm
+    adrl    x9, lfm3_4_x
+    ldr     x0, [x9, x23, lsl #3]
+    adrl    x9, lfm3_4_xb
+    ldr     x1, [x9, x23, lsl #3]
+    ldr     x2, [x19, #CTX_DIM]
+    bl      vec_add_f32
+    add     x23, x23, #1
+    cmp     x23, #4
+    b.lo    .lc4_residual
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+
 /* lfm3_conv_core(ctx=x0, meta=x1, pos=x2, in_ptr=x3, out_ptr=x4)
  * Runs conv state update using in_ptr (3*dim: seg0,seg1,seg2) and writes out_ptr.
  */
@@ -3002,6 +3289,9 @@ lfm3_4_out:  .skip 32
 lfm3_4_gate: .skip 32
 lfm3_4_up:   .skip 32
 lfm3_4_xq:   .skip 32
+lfm3_4_conv: .skip 32
+lfm3_4_att_k: .skip 32
+lfm3_4_att_v: .skip 32
 lfm3_buf_x1:      .quad 0
 lfm3_buf_xb1:     .quad 0
 lfm3_buf_q1:      .quad 0
