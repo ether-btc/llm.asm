@@ -226,6 +226,8 @@ lfm3_model_init:
     and     x5, x5, #-64
     ldr     w8, [x5]
     add     x5, x5, #64              /* skip kind+pad */
+    lsr     x28, x9, #62
+    cbnz    x28, .lmi_bad
     lsl     x27, x9, #2              /* dim*4 */
     add     x5, x5, x27               /* norm0 */
     add     x5, x5, x27               /* norm1 */
@@ -234,28 +236,44 @@ lfm3_model_init:
     cmp     w8, #KIND_CONV
     b.eq    .lmi_scan_conv
     /* attn: q_norm + k_norm */
+    lsr     x28, x24, #62
+    cbnz    x28, .lmi_bad
     lsl     x27, x24, #2             /* head_dim*4 */
     add     x5, x5, x27
     add     x5, x5, x27
     add     x5, x5, #63
     and     x5, x5, #-64
     /* q proj [dim,dim] */
+    umulh   x28, x9, x17
+    cbnz    x28, .lmi_bad
     mul     x27, x9, x17
     add     x5, x5, x27
     /* k proj [kv_dim,dim] */
+    umulh   x28, x15, x24
+    cbnz    x28, .lmi_bad
     mul     x27, x15, x24
+    umulh   x28, x27, x17
+    cbnz    x28, .lmi_bad
     mul     x27, x27, x17
     add     x5, x5, x27
     /* v proj [kv_dim,dim] */
+    umulh   x28, x15, x24
+    cbnz    x28, .lmi_bad
     mul     x27, x15, x24
+    umulh   x28, x27, x17
+    cbnz    x28, .lmi_bad
     mul     x27, x27, x17
     add     x5, x5, x27
     /* gate proj [n_heads,dim] */
+    umulh   x28, x14, x17
+    cbnz    x28, .lmi_bad
     mul     x27, x14, x17
     add     x5, x5, x27
     add     x5, x5, #63
     and     x5, x5, #-64
     /* out proj [dim,dim] */
+    umulh   x28, x9, x17
+    cbnz    x28, .lmi_bad
     mul     x27, x9, x17
     add     x5, x5, x27
     /* kv size */
@@ -305,13 +323,20 @@ lfm3_model_init:
     /* conv state */
     mov     x27, #LFM3_TAPS
     add     x27, x27, #4
+    umulh   x28, x27, x9
+    cbnz    x28, .lmi_bad
     mul     x27, x27, x9
+    lsr     x28, x27, #62
+    cbnz    x28, .lmi_bad
     lsl     x27, x27, #2
-    add     x26, x26, x27
+    adds    x26, x26, x27
+    b.cs    .lmi_bad
 .lmi_scan_ffn:
     add     x5, x5, #63
     and     x5, x5, #-64
     /* ffn_gate [hidden,dim] */
+    umulh   x28, x10, x17
+    cbnz    x28, .lmi_bad
     mul     x27, x10, x17
     add     x5, x5, x27
     /* ffn_up [hidden,dim] */
@@ -319,6 +344,8 @@ lfm3_model_init:
     add     x5, x5, #63
     and     x5, x5, #-64
     /* ffn_down [dim,hidden] */
+    umulh   x28, x9, x21
+    cbnz    x28, .lmi_bad
     mul     x27, x9, x21
     add     x5, x5, x27
     sub     x6, x6, #1
