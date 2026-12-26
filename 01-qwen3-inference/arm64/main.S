@@ -64,6 +64,7 @@ _start:
     match   temp_opt, .Ltemp
     match   topk_opt, .Ltopk
     match   seed_opt, .Lseed
+    match   rep_opt, .Lrep
     .ifdef THREADS
     match   threads_opt, .Lthreads
     .endif
@@ -135,6 +136,20 @@ _start:
     cbnz    w2, .Lusage
     cbz     x1, .Lusage
     address x8, g_seed
+    str     x1, [x8]
+    b       .Lnext
+.Lrep:
+    address x8, g_rep_pen
+    ldr     x9, [x8]
+    cbnz    x9, .Lusage
+    ldr     x0, [x19, #8]
+    bl      decimal
+    cbnz    w2, .Lusage
+    cmp     x1, #100
+    b.lo    .Lusage
+    cmp     x1, #200
+    b.hi    .Lusage
+    address x8, g_rep_pen
     str     x1, [x8]
     b       .Lnext
 .Lcount:
@@ -286,6 +301,16 @@ decode:
 .Lpredict:
     ldr     x0, [x20, #CTX_BUF_LOGITS]
     mov     x1, x24
+    /* repeat penalty */
+    address x8, g_rep_pen
+    ldr     x4, [x8]
+    cbz     x4, .Lno_rep
+    mov     x2, x19
+    add     x3, x23, x26
+    bl      apply_repeat_penalty
+    ldr     x0, [x20, #CTX_BUF_LOGITS]
+    mov     x1, x24
+.Lno_rep:
     .ifdef DARWIN_TEST_LOGITS
     bl      __wrap_argmax_f32
     mov     x27, x0
@@ -300,6 +325,12 @@ decode:
 .Lhave_tok:
     mov     x27, x0
     .endif
+    /* store for repeat penalty history */
+    add     x9, x23, x26
+    cmp     x9, #MAX_PROMPT_TOKENS
+    b.hs    1f
+    str     w27, [x19, x9, lsl #2]
+1:
     ldr     x8, [x20, #CTX_EOS_1]
     cmp     x27, x8
     b.eq    .Ldone
@@ -427,6 +458,50 @@ decimal:
 .Lbounds:
     address x1, bounds
     b       .Lreport
+/* apply_repeat_penalty(logits=x0, vocab=x1, tokens=x2, ntok=x3, pen_x100=x4) */
+apply_repeat_penalty:
+    cbz     x4, .arp_ret
+    cmp     x4, #100
+    b.eq    .arp_ret
+    stp     x29, x30, [sp, #-32]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    mov     x19, x0                 /* logits */
+    mov     x9, x3
+    cmp     x9, #64
+    b.ls    1f
+    mov     x9, #64
+1:  /* start = ntok - window */
+    sub     x10, x3, x9
+    add     x2, x2, x10, lsl #2     /* ptr to window start */
+    scvtf   s1, w4                  /* penalty */
+    mov     w11, #100
+    scvtf   s2, w11
+    fdiv    s1, s1, s2              /* penalty factor */
+.arp_loop:
+    cbz     x9, .arp_done
+    ldr     w11, [x2], #4
+    cmp     w11, w1
+    b.hs    .arp_next
+    lsl     x12, x11, #2
+    ldr     s0, [x19, x12]
+    fcmp    s0, #0.0
+    b.le    .arp_neg
+    fdiv    s0, s0, s1
+    b       .arp_store
+.arp_neg:
+    fmul    s0, s0, s1
+.arp_store:
+    str     s0, [x19, x12]
+.arp_next:
+    sub     x9, x9, #1
+    b       .arp_loop
+.arp_done:
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #32
+.arp_ret:
+    ret
+
 /* sample_token(logits=x0, vocab=x1) -> x0 token id
  * Uses g_temp (hundredths), g_top_k, g_seed. Greedy if temp==0.
  */
@@ -704,6 +779,7 @@ print_opt:  .asciz "--print-tokens"
 temp_opt:   .asciz "--temp"
 topk_opt:   .asciz "--top-k"
 seed_opt:   .asciz "--seed"
+rep_opt:    .asciz "--repeat-penalty"
     .ifdef TEXT
 prompt_opt: .asciz "-p"
 raw_opt:    .asciz "--raw"
@@ -725,7 +801,7 @@ threads_opt: .asciz "-t"
 worker_error: .asciz "error: cannot create worker thread\n"
     .endif
     .ifdef TEXT
-usage:      .asciz "usage: asm-llm -m MODEL (-p TEXT [--raw] | --tokens ID[,ID...] --print-tokens) -n COUNT [--temp N] [--top-k N] [--seed N]\n"
+usage:      .asciz "usage: asm-llm -m MODEL (-p TEXT [--raw] | --tokens ID[,ID...] --print-tokens) -n COUNT [--temp N] [--top-k N] [--seed N] [--repeat-penalty N]\n"
     .else
     .ifdef THREADS
 usage:      .asciz "usage: asm-llm [-t 1..16] -m MODEL --tokens ID[,ID...] -n COUNT --print-tokens\n"
@@ -749,3 +825,4 @@ time_freq: .quad 0
 g_temp:    .quad 0          /* temperature * 100, 0=greedy */
 g_top_k:   .quad 0          /* 0=disabled */
 g_seed:    .quad 0
+g_rep_pen: .quad 0          /* repeat penalty * 100, 0=disabled */
