@@ -731,7 +731,7 @@ lfm3_forward_2tok:
     ldr     x6, [x22, #CTX_DIM]
     bl      lfm3_q4_matmul_2
 
-    /* --- tok0: qk norm / rope / kv_store / attn_core / gate / o_proj --- */
+    /* --- tok0: qk norm / rope / kv_store / attn_core --- */
     /* QK norm q0 */
     ldr     x23, [x22, #CTX_BUF_Q]
     ldr     x24, [x22, #CTX_N_HEADS]
@@ -786,38 +786,8 @@ lfm3_forward_2tok:
     mov     x2, x20
     ldr     w3, [x26, #LFM3_LM_KIND]
     bl      lfm3_attn_core
-    /* gate tok0: gate_proj(xb0) -> WORK_A scratch, apply to ATT_OUT */
-    ldr     x0, [x26, #LFM3_LM_CONV_STATE]
-    ldr     x1, [x22, #CTX_BUF_XB]
-    ldr     x2, [x22, #LFM3_CTX_WORK_A]
-    ldr     x3, [x22, #CTX_N_HEADS]
-    ldr     x4, [x22, #CTX_DIM]
-    bl      lfm3_q4_matmul
-    ldr     x0, [x22, #CTX_BUF_ATT_OUT]
-    ldr     x1, [x22, #LFM3_CTX_WORK_A]
-    ldr     x2, [x22, #CTX_N_HEADS]
-    ldr     x3, [x22, #CTX_HEAD_DIM]
-    bl      lfm3_apply_gate
-    /* o_proj tok0: ATT_OUT -> BUF_XB */
-    ldr     x0, [x26, #LFM3_LM_OUT_PROJ]
-    ldr     x1, [x22, #CTX_BUF_ATT_OUT]
-    ldr     x2, [x22, #CTX_BUF_XB]
-    ldr     x3, [x22, #CTX_DIM]
-    ldr     x4, [x22, #CTX_DIM]
-    bl      lfm3_q4_matmul
-    /* post-attn norm + residual tok0 */
-    ldr     x0, [x22, #CTX_BUF_XB]
-    ldr     x1, [x22, #CTX_BUF_XB]
-    ldr     x2, [x26, #LFM3_LM_NORM1]
-    ldr     x3, [x22, #CTX_DIM]
-    ldr     s0, [x22, #CTX_RMS_EPS]
-    bl      rmsnorm
-    ldr     x0, [x22, #CTX_BUF_X]
-    ldr     x1, [x22, #CTX_BUF_XB]
-    ldr     x2, [x22, #CTX_DIM]
-    bl      vec_add_f32
 
-    /* --- tok1: qk norm / rope / kv_store / attn_core / gate / o_proj --- */
+    /* --- tok1: qk norm / rope / kv_store / attn_core --- */
     /* QK norm q1 */
     adrp    x23, lfm3_buf_q1
     add     x23, x23, :lo12:lfm3_buf_q1
@@ -880,8 +850,8 @@ lfm3_forward_2tok:
     adrp    x12, lfm3_buf_v1
     add     x12, x12, :lo12:lfm3_buf_v1
     ldr     x12, [x12]
-    str     x11, [x22, #LFM3_CTX_WORK_A]   /* WORK_A = k1 */
-    str     x12, [x22, #LFM3_CTX_WORK_B]   /* WORK_B = v1 */
+    str     x11, [x22, #LFM3_CTX_WORK_A]
+    str     x12, [x22, #LFM3_CTX_WORK_B]
     mov     x0, x22
     mov     x1, x26
     add     x2, x20, #1
@@ -892,8 +862,8 @@ lfm3_forward_2tok:
     str     x9, [x22, #LFM3_CTX_WORK_A]
     str     x10, [x22, #LFM3_CTX_WORK_B]
     /* attn core tok1: swap Q to q1, output to att1 */
-    ldr     x9, [x22, #CTX_BUF_Q]          /* save q0 */
-    ldr     x10, [x22, #CTX_BUF_ATT_OUT]   /* save att_out */
+    ldr     x9, [x22, #CTX_BUF_Q]
+    ldr     x10, [x22, #CTX_BUF_ATT_OUT]
     str     x9, [sp, #112]
     str     x10, [sp, #120]
     adrp    x11, lfm3_buf_q1
@@ -902,14 +872,29 @@ lfm3_forward_2tok:
     adrp    x12, lfm3_buf_att1
     add     x12, x12, :lo12:lfm3_buf_att1
     ldr     x12, [x12]
-    str     x11, [x22, #CTX_BUF_Q]         /* Q = q1 */
-    str     x12, [x22, #CTX_BUF_ATT_OUT]   /* OUT = att1 */
+    str     x11, [x22, #CTX_BUF_Q]
+    str     x12, [x22, #CTX_BUF_ATT_OUT]
     mov     x0, x22
     mov     x1, x26
     add     x2, x20, #1
     ldr     w3, [x26, #LFM3_LM_KIND]
     bl      lfm3_attn_core
-    /* gate tok1: gate_proj(xb1) -> WORK_A scratch, apply to att1 */
+
+    /* gate proj tok0 (small: n_heads rows) */
+    ldr     x0, [x26, #LFM3_LM_CONV_STATE] /* gate_proj weight */
+    ldr     x1, [x22, #CTX_BUF_XB]
+    ldr     x2, [x22, #LFM3_CTX_WORK_A]
+    ldr     x3, [x22, #CTX_N_HEADS]
+    ldr     x4, [x22, #CTX_DIM]
+    bl      lfm3_q4_matmul
+    /* apply gate0 to tok0 attn output (original ATT_OUT, saved at [sp,#120]) */
+    ldr     x9, [sp, #120]                 /* tok0 att_out ptr */
+    mov     x0, x9
+    ldr     x1, [x22, #LFM3_CTX_WORK_A]    /* gate0 */
+    ldr     x2, [x22, #CTX_N_HEADS]
+    ldr     x3, [x22, #CTX_HEAD_DIM]
+    bl      lfm3_apply_gate
+    /* gate proj tok1 */
     ldr     x0, [x26, #LFM3_LM_CONV_STATE]
     adrp    x1, lfm3_buf_xb1
     add     x1, x1, :lo12:lfm3_buf_xb1
@@ -918,25 +903,42 @@ lfm3_forward_2tok:
     ldr     x3, [x22, #CTX_N_HEADS]
     ldr     x4, [x22, #CTX_DIM]
     bl      lfm3_q4_matmul
+    /* apply gate1 to tok1 attn output (current ATT_OUT = att1) */
     ldr     x0, [x22, #CTX_BUF_ATT_OUT]    /* att1 */
-    ldr     x1, [x22, #LFM3_CTX_WORK_A]
+    ldr     x1, [x22, #LFM3_CTX_WORK_A]    /* gate1 */
     ldr     x2, [x22, #CTX_N_HEADS]
     ldr     x3, [x22, #CTX_HEAD_DIM]
     bl      lfm3_apply_gate
-    /* o_proj tok1: att1 -> xb1 */
+
+    /* batched o_proj: tok0 att_out->XB, tok1 att1->XB1 */
     ldr     x0, [x26, #LFM3_LM_OUT_PROJ]
-    ldr     x1, [x22, #CTX_BUF_ATT_OUT]    /* att1 */
-    adrp    x2, lfm3_buf_xb1
-    add     x2, x2, :lo12:lfm3_buf_xb1
-    ldr     x2, [x2]
-    ldr     x3, [x22, #CTX_DIM]
-    ldr     x4, [x22, #CTX_DIM]
-    bl      lfm3_q4_matmul
+    ldr     x1, [sp, #120]                 /* tok0 att_out */
+    ldr     x2, [x22, #CTX_BUF_ATT_OUT]    /* tok1 att1 */
+    ldr     x3, [x22, #CTX_BUF_XB]
+    adrp    x4, lfm3_buf_xb1
+    add     x4, x4, :lo12:lfm3_buf_xb1
+    ldr     x4, [x4]
+    ldr     x5, [x22, #CTX_DIM]
+    ldr     x6, [x22, #CTX_DIM]
+    bl      lfm3_q4_matmul_2
+
     /* restore Q/ATT_OUT pointers */
     ldr     x9, [sp, #112]
     ldr     x10, [sp, #120]
     str     x9, [x22, #CTX_BUF_Q]
     str     x10, [x22, #CTX_BUF_ATT_OUT]
+
+    /* post-attn norm + residual tok0 */
+    ldr     x0, [x22, #CTX_BUF_XB]
+    ldr     x1, [x22, #CTX_BUF_XB]
+    ldr     x2, [x26, #LFM3_LM_NORM1]
+    ldr     x3, [x22, #CTX_DIM]
+    ldr     s0, [x22, #CTX_RMS_EPS]
+    bl      rmsnorm
+    ldr     x0, [x22, #CTX_BUF_X]
+    ldr     x1, [x22, #CTX_BUF_XB]
+    ldr     x2, [x22, #CTX_DIM]
+    bl      vec_add_f32
     /* post-attn norm + residual tok1 */
     adrp    x0, lfm3_buf_xb1
     add     x0, x0, :lo12:lfm3_buf_xb1
