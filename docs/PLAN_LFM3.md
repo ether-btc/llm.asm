@@ -255,8 +255,15 @@ cd /mnt/usb32/omp-work && git clone --depth 1 https://github.com/alesha-pro/llm.
 - Bounded benchmark: same 32-token input, QAD-Q4_0 model, `-t 4`, identical DOTPROD/THREADS/TEXT/PREFILL build flags, 8 generated tokens. Five alternating runs after one warm-up per version: 2tok `c130375` median 3184 ms (10.05 tokens/s); 4tok `3be305b` median 2654 ms (12.06 tokens/s). Prefill latency fell 16.6%; throughput rose 20.0%. Generated token IDs matched. This is a short-prompt measurement, not a long-context benchmark.
 
 ### Next priorities
-1. Benchmark longer prefills at a few practical prompt lengths, alternating 2tok and 4tok runs. The measured 20% throughput gain applies only to the 32-token case.
-2. Resume the scoped loader-hardening review, fixing concrete validation gaps one at a time.
+1. Resume the scoped loader-hardening review, fixing concrete validation gaps one at a time.
+
+## 2026-12-26 longer-prefill benchmark
+- Same model/build flags (`DOTPROD=1 THREADS=1 TEXT=1 PREFILL=1`, `-t 4`), deterministic token prompts, 1 generated token, alternating 2tok (`c130375`) / 4tok (`b2bfd15` tree), 1 warmup + 3 measured runs each.
+- 32 tokens: 2tok 3186 ms, 4tok 2595 ms, 22.8% faster, output matched.
+- 64 tokens: 2tok 6430 ms, 4tok 5183 ms, 24.1% faster, output matched.
+- 128 tokens: 2tok 12674 ms, 4tok 10515 ms, 20.5% faster, output matched.
+- 256 tokens: 2tok 26812 ms, 4tok 22051 ms, 21.6% faster, output matched (crosses sliding-window boundary).
+- Bounded measurement only; no long soak.
 
 ## 2026-12-26 4tok boundary parity
 - Compared 2tok (`c130375`) vs 4tok (`3be305b`/`a772f41` tree) generated tokens on deterministic `--tokens` prompts, `-n 8`: lengths 1,4,5,7,8,31,32,33,64,255,256,257,258,260,264 and a random 260-token prompt. All matched.
