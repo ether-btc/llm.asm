@@ -16,7 +16,7 @@ OBJECTS += workers
 THREAD_LDFLAGS := --wrap=matmul_q8_0_range
 endif
 
-.PHONY: all test smoke guard-smoke check
+.PHONY: all test smoke guard-smoke parity-smoke check
 ifeq ($(PREFILL),1)
 ARM_BUILD := $(ARM_BUILD)/prefill
 ARM_ASFLAGS += --defsym PREFILL=1
@@ -60,6 +60,9 @@ smoke: $(ARM_BUILD)/asm-llm
 
 guard-smoke: $(ARM_BUILD)/asm-llm
 	cd ../.. && python3 scripts/test_loader_guards.py
+
+parity-smoke: $(ARM_BUILD)/asm-llm
+	cd ../.. && python3 scripts/test_lfm3_parity.py
 
 check: smoke guard-smoke
 
