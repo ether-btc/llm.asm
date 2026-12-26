@@ -358,6 +358,11 @@ lfm3_model_init:
     add     x5, x5, x27
     add     x5, x5, #63
     and     x5, x5, #-64
+    ldr     x28, [x19, #CTX_MMAP_BASE]
+    ldr     x3, [x19, #LFM3_CTX_MODEL_BYTES]
+    add     x28, x28, x3
+    cmp     x5, x28
+    b.hi    .lmi_bad
     /* out proj [dim,dim] */
     umulh   x28, x9, x17
     cbnz    x28, .lmi_bad
@@ -407,6 +412,11 @@ lfm3_model_init:
     cbnz    x28, .lmi_bad
     mul     x27, x9, x17
     add     x5, x5, x27
+    ldr     x28, [x19, #CTX_MMAP_BASE]
+    ldr     x3, [x19, #LFM3_CTX_MODEL_BYTES]
+    add     x28, x28, x3
+    cmp     x5, x28
+    b.hi    .lmi_bad
     /* conv state */
     mov     x27, #LFM3_TAPS
     add     x27, x27, #4
