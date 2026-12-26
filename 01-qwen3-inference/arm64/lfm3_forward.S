@@ -1444,7 +1444,7 @@ lfm3_forward_2tok:
     bl      lfm3_lm_head_parallel
     b       .l2_skip_logits
 .l2_bad:
-    adrl    x1, lfm3_bad_hdr
+    adrl    x1, lfm3_bad_tok
     adrl    x2, g_model_err
     str     x1, [x2]
     mov     x0, #0
@@ -1619,7 +1619,7 @@ lfm3_forward:
     b       .lf_skip_logits
 
 .lf_bad:
-    adrl    x1, lfm3_bad_hdr
+    adrl    x1, lfm3_bad_tok
     adrl    x2, g_model_err
     str     x1, [x2]
     mov     x0, #0
@@ -2736,6 +2736,8 @@ vec_add_f32:
     .section .rodata
 lfm3_bad_hdr:
     .asciz "error: invalid LFM3 .asmbin v7 header\n"
+lfm3_bad_tok:
+    .asciz "error: LFM3 token id out of range\n"
 lfm3_oom:
     .asciz "error: out of memory allocating LFM3 arena\n"
     .balign 8
