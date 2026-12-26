@@ -62,11 +62,7 @@ lfm3_model_init:
     cmp     x22, x9
     b.hi    2f
     mov     x9, x22
-2:  cbnz    x22, 3f
-    mov     x10, #8192
-    cmp     x9, x10
-    b.ls    3f
-    mov     x9, x10
+2:
 3:  add     x9, x9, #1              /* room for last token slot */
     str     x9, [x19, #CTX_MAX_SEQ]
     ldr     w9, [x20, #LFM3_HDR_EOS_1]
@@ -111,7 +107,7 @@ lfm3_model_init:
     ldr     x10, [x23, #LFM3_TOKH_VT]
     add     x10, x23, x10
     str     x10, [x19, #LFM3_CTX_TOK_VT]
-    /* arena */
+    /* arena: fixed buffers + per-layer KV/conv/meta (scan layer kinds) */
     ldr     x9, [x19, #CTX_DIM]
     ldr     x10, [x19, #CTX_HIDDEN_DIM]
     ldr     x11, [x19, #CTX_VOCAB_SIZE]
@@ -137,21 +133,117 @@ lfm3_model_init:
     mul     x27, x15, x24
     lsl     x27, x27, #3
     add     x26, x26, x27
+    /* scan layers for KV/conv sizes */
+    ldr     x5, [x19, #CTX_LAYERS_PTR]
+    mov     x6, x13                  /* layers remaining */
+    /* x17 = q4 row bytes for dim */
+    mov     x17, x9, lsr #1
+    add     x17, x17, x9, lsr #4
+    /* x21 = q4 row bytes for hidden */
+    mov     x21, x10, lsr #1
+    add     x21, x21, x10, lsr #4
+    /* kv bytes per position per layer (K+V): n_kv*head_dim*2*2 */
+    mul     x22, x15, x24
+    lsl     x22, x22, #2             /* n_kv*head_dim*4 (K+V fp16) */
+.lmi_scan:
+    cbz     x6, .lmi_scan_done
+    add     x5, x5, #63
+    and     x5, x5, #-64
+    ldr     w8, [x5]
+    add     x5, x5, #64              /* skip kind+pad */
+    lsl     x27, x9, #2              /* dim*4 */
+    add     x5, x5, x27               /* norm0 */
+    add     x5, x5, x27               /* norm1 */
+    add     x5, x5, x27               /* norm2 */
+    add     x5, x5, x27               /* norm3 */
+    cmp     w8, #KIND_CONV
+    b.eq    .lmi_scan_conv
+    /* attn: q_norm + k_norm */
+    lsl     x27, x24, #2             /* head_dim*4 */
+    add     x5, x5, x27
+    add     x5, x5, x27
+    add     x5, x5, #63
+    and     x5, x5, #-64
+    /* q proj [dim,dim] */
+    mul     x27, x9, x17
+    add     x5, x5, x27
+    /* k proj [kv_dim,dim] */
     mul     x27, x15, x24
-    mul     x27, x27, x12
-    lsl     x27, x27, #1
-    mul     x27, x27, x13
-    lsl     x27, x27, #1
+    mul     x27, x27, x17
+    add     x5, x5, x27
+    /* v proj [kv_dim,dim] */
+    mul     x27, x15, x24
+    mul     x27, x27, x17
+    add     x5, x5, x27
+    /* gate proj [n_heads,dim] */
+    mul     x27, x14, x17
+    add     x5, x5, x27
+    add     x5, x5, #63
+    and     x5, x5, #-64
+    /* out proj [dim,dim] */
+    mul     x27, x9, x17
+    add     x5, x5, x27
+    /* kv size */
+    mov     x27, x12                 /* cap = max_seq */
+    cmp     w8, #KIND_NEAR
+    b.ne    .lmi_scan_kv
+    mov     x27, #LFM3_WINDOW
+    add     x27, x27, #1
+    cmp     x27, x12
+    b.ls    .lmi_scan_kv
+    mov     x27, x12
+.lmi_scan_kv:
+    mul     x27, x27, x22            /* cap * n_kv*head_dim*4 */
     add     x26, x26, x27
+    b       .lmi_scan_ffn
+.lmi_scan_conv:
+    add     x5, x5, #63
+    and     x5, x5, #-64
+    /* in_proj [3*dim,dim] */
+    mov     x27, #3
+    mul     x27, x27, x9
+    mul     x27, x27, x17
+    add     x5, x5, x27
+    add     x5, x5, #63
+    and     x5, x5, #-64
+    /* taps [TAPS,dim] f32 */
+    mov     x27, #LFM3_TAPS
+    mul     x27, x27, x9
+    lsl     x27, x27, #2
+    add     x5, x5, x27
+    add     x5, x5, #63
+    and     x5, x5, #-64
+    /* out_proj [dim,dim] */
+    mul     x27, x9, x17
+    add     x5, x5, x27
+    /* conv state */
     mov     x27, #LFM3_TAPS
     add     x27, x27, #4
     mul     x27, x27, x9
     lsl     x27, x27, #2
-    mul     x27, x27, x13
     add     x26, x26, x27
+.lmi_scan_ffn:
+    add     x5, x5, #63
+    and     x5, x5, #-64
+    /* ffn_gate [hidden,dim] */
+    mul     x27, x10, x17
+    add     x5, x5, x27
+    /* ffn_up [hidden,dim] */
+    add     x5, x5, x27
+    add     x5, x5, #63
+    and     x5, x5, #-64
+    /* ffn_down [dim,hidden] */
+    mul     x27, x9, x21
+    add     x5, x5, x27
+    sub     x6, x6, #1
+    b       .lmi_scan
+.lmi_scan_done:
+    /* layer meta */
     mov     x27, #LFM3_LM_SIZE
     mul     x27, x27, x13
     add     x26, x26, x27
+    /* alignment slack */
+    add     x26, x26, #4096
     /* Q8 scratch for matmul_q4_0 input (hidden_dim + hidden_dim/8) */
     add     x26, x26, #65536
     add     x26, x26, #63
@@ -203,24 +295,13 @@ lfm3_model_init:
     str     x28, [x19, #LFM3_CTX_WORK_B]
     add     x28, x28, x27
     ldr     x13, [x19, #CTX_N_LAYERS]
-    mul     x27, x15, x24
-    mul     x27, x27, x12
-    lsl     x27, x27, #1
-    mul     x27, x27, x13
-    str     x28, [x19, #CTX_BUF_K_CACHE]
-    add     x28, x28, x27
-    str     x28, [x19, #CTX_BUF_V_CACHE]
-    add     x28, x28, x27
-    mov     x27, #LFM3_TAPS
-    add     x27, x27, #4
-    mul     x27, x27, x9
-    lsl     x27, x27, #2
-    mul     x27, x27, x13
-    str     x28, [x19, #LFM3_CTX_CONV_STATE]
-    add     x28, x28, x27
+    /* layer meta block */
     mov     x27, #LFM3_LM_SIZE
     mul     x27, x27, x13
     str     x28, [x19, #LFM3_CTX_LAYER_META]
+    add     x28, x28, x27
+    /* dynamic cursor for per-layer conv/KV allocations */
+    str     x28, [x19, #LFM3_CTX_CONV_STATE]   /* reuse field as alloc cursor */
     /* --- walk layers to fill metadata --- */
     ldr     x5, [x19, #CTX_LAYERS_PTR]   /* cursor */
     ldr     x6, [x19, #LFM3_CTX_LAYER_META]
@@ -289,9 +370,32 @@ lfm3_model_init:
     add     x10, x10, #63
     and     x10, x10, #-64
     /* out proj [dim, dim] */
-    str     x10, [x8, #LFM3_LM_KV_CACHE] /* temp store out ptr */
+    str     x10, [x8, #LFM3_LM_OUT_PROJ] /* temp store out ptr */
     mul     x11, x12, x17
     add     x10, x10, x11
+    /* per-layer KV cache */
+    ldr     x11, [x19, #CTX_MAX_SEQ]
+    cmp     w9, #KIND_NEAR
+    b.ne    .lmi_attn_kv_cap
+    mov     x11, #LFM3_WINDOW
+    add     x11, x11, #1
+    ldr     x27, [x19, #CTX_MAX_SEQ]
+    cmp     x11, x27
+    b.ls    .lmi_attn_kv_cap
+    mov     x11, x27
+.lmi_attn_kv_cap:
+    str     x11, [x8, #LFM3_LM_KV_CAP]
+    /* K cache */
+    str     x3, [x8, #LFM3_LM_K_CACHE]
+    mul     x27, x15, x16            /* n_kv * head_dim */
+    mul     x27, x27, x11            /* * cap */
+    lsl     x27, x27, #1             /* fp16 bytes */
+    add     x3, x3, x27
+    /* V cache */
+    str     x3, [x8, #LFM3_LM_V_CACHE]
+    add     x3, x3, x27
+    add     x3, x3, #63
+    and     x3, x3, #-64
     b       .lmi_ffn
 .lmi_conv:
     add     x10, x10, #63
@@ -323,6 +427,8 @@ lfm3_model_init:
     mul     x11, x11, x12
     lsl     x11, x11, #2
     add     x3, x3, x11
+    add     x3, x3, #63
+    and     x3, x3, #-64
 .lmi_ffn:
     add     x10, x10, #63
     and     x10, x10, #-64
@@ -661,13 +767,13 @@ lfm3_attn_op:
 
     /* store K,V to fp16 cache for this layer/pos */
     mov     x0, x19
-    ldr     x1, [sp, #128]       /* layer_idx */
+    ldr     x1, [sp, #104]       /* meta */
     ldr     x2, [sp, #112]       /* pos */
     bl      lfm3_kv_store
 
     /* attention: q * K^T -> softmax -> *V -> BUF_ATT_OUT */
     mov     x0, x19
-    ldr     x1, [sp, #128]
+    ldr     x1, [sp, #104]       /* meta */
     ldr     x2, [sp, #112]
     ldr     w3, [sp, #120]
     bl      lfm3_attn_core
@@ -687,7 +793,7 @@ lfm3_attn_op:
     bl      lfm3_apply_gate
 
     /* output projection: out = W_out * att_out -> BUF_XB */
-    ldr     x0, [x20, #LFM3_LM_KV_CACHE] /* out proj */
+    ldr     x0, [x20, #LFM3_LM_OUT_PROJ] /* out proj */
     ldr     x1, [x19, #CTX_BUF_ATT_OUT]
     ldr     x2, [x19, #CTX_BUF_XB]
     ldr     x3, [x19, #CTX_DIM]
@@ -746,33 +852,31 @@ lfm3_rope:
     ldp     x29, x30, [sp], #32
     ret
 
-/* lfm3_kv_store(ctx=x0, layer_idx=x1, pos=x2)
+/* lfm3_kv_store(ctx=x0, meta=x1, pos=x2)
  * Stores K from WORK_A and V from WORK_B into fp16 cache.
- * Cache layout: base + layer_idx*layer_stride + kv_head*head_stride + pos*head_dim*2
- * layer_stride = n_kv_heads * max_seq * head_dim * 2 bytes
- * (K and V separate blocks, same layout)
+ * Per-layer cache: K_CACHE/V_CACHE base, KV_CAP positions (ring for sliding).
+ * Layout: base + kv_head*cap*head_dim*2 + (pos%cap)*head_dim*2
  */
 lfm3_kv_store:
     stp     x29, x30, [sp, #-16]!
     mov     x29, sp
     ldr     x5, [x0, #CTX_N_KV_HEADS]
     ldr     x6, [x0, #CTX_HEAD_DIM]
-    ldr     x7, [x0, #CTX_MAX_SEQ]
-    /* per-head stride in cache = max_seq * head_dim * 2 */
+    ldr     x7, [x1, #LFM3_LM_KV_CAP]
+    /* pos_mod = pos % cap */
+    udiv    x9, x2, x7
+    msub    x11, x9, x7, x2          /* pos % cap */
+    /* per-head stride = cap * head_dim * 2 */
     mul     x9, x7, x6
-    lsl     x9, x9, #1              /* bytes per kv_head in cache */
-    /* layer stride = n_kv_heads * per-head stride */
-    mul     x10, x5, x9
-    mul     x10, x10, x1             /* layer offset */
-    /* pos offset = pos * head_dim * 2 */
-    mul     x11, x2, x6
+    lsl     x9, x9, #1               /* bytes per kv_head */
+    /* pos offset = pos_mod * head_dim * 2 */
+    mul     x11, x11, x6
     lsl     x11, x11, #1
-    add     x10, x10, x11
 
-    ldr     x12, [x0, #CTX_BUF_K_CACHE]
-    add     x12, x12, x10
-    ldr     x13, [x0, #CTX_BUF_V_CACHE]
-    add     x13, x13, x10
+    ldr     x12, [x1, #LFM3_LM_K_CACHE]
+    add     x12, x12, x11
+    ldr     x13, [x1, #LFM3_LM_V_CACHE]
+    add     x13, x13, x11
     ldr     x14, [x0, #LFM3_CTX_WORK_A]  /* K src (f32) */
     ldr     x15, [x0, #LFM3_CTX_WORK_B]  /* V src (f32) */
     lsl     x16, x6, #2             /* head bytes in f32 */
@@ -849,7 +953,7 @@ lfm3_apply_gate:
     ldp     x29, x30, [sp], #64
     ret
 
-/* lfm3_attn_core(ctx=x0, layer_idx=x1, pos=x2, kind=w3)
+/* lfm3_attn_core(ctx=x0, meta=x1, pos=x2, kind=w3)
  * Computes attention output into CTX_BUF_ATT_OUT.
  * Simple scalar dot-product attention (fp16 cache -> f32).
  * Callee-saved: x19-x28. All caller-saved live values spilled to stack across bl.
@@ -863,7 +967,7 @@ lfm3_attn_core:
     stp     x25, x26, [sp, #64]
     stp     x27, x28, [sp, #80]
     str     x0, [sp, #96]
-    str     x1, [sp, #104]
+    str     x1, [sp, #104]           /* meta */
     str     x2, [sp, #112]
     str     w3, [sp, #120]
 
@@ -871,8 +975,9 @@ lfm3_attn_core:
     ldr     x20, [x19, #CTX_N_HEADS]
     ldr     x21, [x19, #CTX_N_KV_HEADS]
     ldr     x22, [x19, #CTX_HEAD_DIM]
-    ldr     x23, [x19, #CTX_MAX_SEQ]
     ldr     x24, [sp, #112]          /* pos */
+    ldr     x11, [sp, #104]          /* meta */
+    ldr     x23, [x11, #LFM3_LM_KV_CAP]  /* per-layer kv cap */
     /* scale = 1/sqrt(head_dim) */
     scvtf   s0, x22
     fsqrt   s0, s0
@@ -883,16 +988,9 @@ lfm3_attn_core:
     /* kv ratio */
     udiv    x25, x20, x21            /* ratio */
 
-    /* layer cache base */
-    mul     x9, x23, x22
-    lsl     x9, x9, #1               /* kv_head stride bytes */
-    mul     x10, x21, x9             /* layer stride */
-    ldr     x11, [sp, #104]
-    mul     x10, x10, x11
-    ldr     x12, [x19, #CTX_BUF_K_CACHE]
-    add     x12, x12, x10            /* K layer base */
-    ldr     x13, [x19, #CTX_BUF_V_CACHE]
-    add     x13, x13, x10            /* V layer base */
+    /* per-layer cache bases */
+    ldr     x12, [x11, #LFM3_LM_K_CACHE]
+    ldr     x13, [x11, #LFM3_LM_V_CACHE]
     str     x12, [sp, #152]          /* K layer base */
     str     x13, [sp, #168]          /* V layer base */
 
@@ -945,9 +1043,11 @@ lfm3_attn_core:
     cmp     x5, x24
     b.hi    .ac_softmax
     str     x5, [sp, #96]            /* save t */
-    /* dot(q, K[t]) -> s0 */
+    /* dot(q, K[t % cap]) -> s0 */
     mov     x0, x28
-    mul     x1, x5, x22
+    udiv    x1, x5, x23
+    msub    x1, x1, x23, x5          /* t % cap */
+    mul     x1, x1, x22
     lsl     x1, x1, #1
     ldr     x12, [sp, #144]
     add     x1, x12, x1
@@ -1036,11 +1136,13 @@ lfm3_attn_core:
     sub     x8, x5, x6
     ldr     x4, [x19, #CTX_BUF_ATT_SCR]
     ldr     s2, [x4, x8, lsl #2]     /* score */
-    /* v ptr */
-    mul     x1, x5, x22
+    /* v ptr (t % cap) */
+    udiv    x1, x5, x23
+    msub    x1, x1, x23, x5          /* t % cap */
+    mul     x1, x1, x22
     lsl     x1, x1, #1
     ldr     x13, [sp, #160]          /* V head base */
-    add     x1, x13, x1              /* V[t] fp16 */
+    add     x1, x13, x1              /* V[t%cap] fp16 */
     ldr     x0, [sp, #96]            /* out ptr */
     mov     x2, #0
 .ac_acc_d:

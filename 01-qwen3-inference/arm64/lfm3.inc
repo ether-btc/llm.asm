@@ -74,9 +74,12 @@
 .equ LFM3_LM_FFN_UP,            88                 /* ptr Q4 */
 .equ LFM3_LM_FFN_DOWN,          96                 /* ptr Q4 */
 .equ LFM3_LM_NEXT,              104                /* ptr to next layer block (64B-aligned) */
-.equ LFM3_LM_CONV_STATE,        112                /* ptr runtime conv state (conv layers only) */
-.equ LFM3_LM_KV_CACHE,          120                /* ptr runtime KV cache (attn layers only) */
-.equ LFM3_LM_SIZE,              128
+.equ LFM3_LM_CONV_STATE,        112                /* ptr runtime conv state (conv) / gate_proj (attn) */
+.equ LFM3_LM_OUT_PROJ,          120                /* ptr out_proj (attn) */
+.equ LFM3_LM_K_CACHE,           128                /* ptr K cache base (attn only) */
+.equ LFM3_LM_V_CACHE,           136                /* ptr V cache base (attn only) */
+.equ LFM3_LM_KV_CAP,            144                /* u64 KV capacity (max positions) for this layer */
+.equ LFM3_LM_SIZE,              160
 
 /* --- Tokenizer v6/v7 section header --- */
 /* 6*u64 offsets from tokenizer section start: b2t, offsets, bytes, ht, cls, vt */
