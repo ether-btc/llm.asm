@@ -130,6 +130,189 @@ matmul_q4_0:
 .Ldone:
     ret
 
+/* matmul_q4_0_2tok(W, qx0, qx1, out0, out1, nrows, K, fp16_scales)
+ * x0=W x1=qx0 x2=qx1 x3=out0 x4=out1 x5=nrows x6=K x7=fp16_scales
+ * Two outputs per weight row (reads weights once).
+ * Clobbers x0-x17, v0-v7, v16-v24, v30-v31, NZCV.
+ */
+    .global matmul_q4_0_2tok
+matmul_q4_0_2tok:
+    cbz     x5, .L2_done
+    stp     x19, x20, [sp, #-16]!
+    movi    v30.16b, #15
+    movi    v31.16b, #8
+    lsr     x14, x6, #1
+    add     x14, x14, x6, lsr #4        /* row stride */
+    mov     x19, x1                      /* qx0 base */
+    mov     x20, x2                      /* qx1 base */
+.L2_row:
+    mov     x9, x0                       /* W row */
+    mov     x10, x19                     /* qx0 data */
+    mov     x15, x20                     /* qx1 data */
+    add     x11, x0, x6, lsr #1          /* W scales */
+    add     x12, x19, x6                 /* qx0 scales */
+    add     x16, x20, x6                 /* qx1 scales */
+    lsr     x13, x6, #7                  /* 128-weight groups */
+    movi    v16.4s, #0                   /* acc tok0 */
+    movi    v21.4s, #0                   /* acc tok1 */
+    fmov    s17, wzr                     /* tail acc tok0 */
+    fmov    s23, wzr                     /* tail acc tok1 */
+    cbz     x13, .L2_tail
+.L2_group:
+    unpack_pair                          /* v0-v3 */
+    /* tok0 block 0,1 */
+    dot32   v0,v1,0
+    dot32   v2,v3,1
+    /* tok1 block 0,1 (same weights, qx1) */
+    ldp     q4, q5, [x15], #32
+    .ifdef DOTPROD
+    movi    v6.4s, #0
+    sdot    v6.4s, v0.16b, v4.16b
+    sdot    v6.4s, v1.16b, v5.16b
+    .else
+    smull   v6.8h, v0.8b, v4.8b
+    smull2  v7.8h, v0.16b, v4.16b
+    smlal   v6.8h, v1.8b, v5.8b
+    smlal2  v7.8h, v1.16b, v5.16b
+    saddlp  v6.4s, v6.8h
+    sadalp  v6.4s, v7.8h
+    .endif
+    addv    s6, v6.4s
+    mov     v22.s[0], v6.s[0]
+    ldp     q4, q5, [x15], #32
+    .ifdef DOTPROD
+    movi    v6.4s, #0
+    sdot    v6.4s, v2.16b, v4.16b
+    sdot    v6.4s, v3.16b, v5.16b
+    .else
+    smull   v6.8h, v2.8b, v4.8b
+    smull2  v7.8h, v2.16b, v4.16b
+    smlal   v6.8h, v3.8b, v5.8b
+    smlal2  v7.8h, v3.16b, v5.16b
+    saddlp  v6.4s, v6.8h
+    sadalp  v6.4s, v7.8h
+    .endif
+    addv    s6, v6.4s
+    mov     v22.s[1], v6.s[0]
+
+    unpack_pair                          /* v0-v3 */
+    /* tok0 block 2,3 */
+    dot32   v0,v1,2
+    dot32   v2,v3,3
+    /* tok1 block 2,3 */
+    ldp     q4, q5, [x15], #32
+    .ifdef DOTPROD
+    movi    v6.4s, #0
+    sdot    v6.4s, v0.16b, v4.16b
+    sdot    v6.4s, v1.16b, v5.16b
+    .else
+    smull   v6.8h, v0.8b, v4.8b
+    smull2  v7.8h, v0.16b, v4.16b
+    smlal   v6.8h, v1.8b, v5.8b
+    smlal2  v7.8h, v1.16b, v5.16b
+    saddlp  v6.4s, v6.8h
+    sadalp  v6.4s, v7.8h
+    .endif
+    addv    s6, v6.4s
+    mov     v22.s[2], v6.s[0]
+    ldp     q4, q5, [x15], #32
+    .ifdef DOTPROD
+    movi    v6.4s, #0
+    sdot    v6.4s, v2.16b, v4.16b
+    sdot    v6.4s, v3.16b, v5.16b
+    .else
+    smull   v6.8h, v2.8b, v4.8b
+    smull2  v7.8h, v2.16b, v4.16b
+    smlal   v6.8h, v3.8b, v5.8b
+    smlal2  v7.8h, v3.16b, v5.16b
+    saddlp  v6.4s, v6.8h
+    sadalp  v6.4s, v7.8h
+    .endif
+    addv    s6, v6.4s
+    mov     v22.s[3], v6.s[0]
+
+    /* scales: weight_scales * act_scales, apply to both tokens */
+    ldr     d19, [x11], #8
+    fcvtl   v19.4s, v19.4h              /* weight scales f32 */
+    ldr     q20, [x12], #16              /* tok0 act scales */
+    ldr     q24, [x16], #16              /* tok1 act scales */
+    scvtf   v18.4s, v18.4s
+    scvtf   v22.4s, v22.4s
+    fmul    v20.4s, v19.4s, v20.4s       /* ws * as0 */
+    fmul    v24.4s, v19.4s, v24.4s       /* ws * as1 */
+    fmla    v16.4s, v18.4s, v20.4s
+    fmla    v21.4s, v22.4s, v24.4s
+    subs    x13, x13, #1
+    b.ne    .L2_group
+.L2_tail:
+    tbz     x6, #6, .L2_store
+    unpack_pair
+    dot32   v0,v1,0
+    dot32   v2,v3,1
+    /* tok1 tail */
+    ldp     q4, q5, [x15], #32
+    .ifdef DOTPROD
+    movi    v6.4s, #0
+    sdot    v6.4s, v0.16b, v4.16b
+    sdot    v6.4s, v1.16b, v5.16b
+    .else
+    smull   v6.8h, v0.8b, v4.8b
+    smull2  v7.8h, v0.16b, v4.16b
+    smlal   v6.8h, v1.8b, v5.8b
+    smlal2  v7.8h, v1.16b, v5.16b
+    saddlp  v6.4s, v6.8h
+    sadalp  v6.4s, v7.8h
+    .endif
+    addv    s6, v6.4s
+    mov     v22.s[0], v6.s[0]
+    ldp     q4, q5, [x15], #32
+    .ifdef DOTPROD
+    movi    v6.4s, #0
+    sdot    v6.4s, v2.16b, v4.16b
+    sdot    v6.4s, v3.16b, v5.16b
+    .else
+    smull   v6.8h, v2.8b, v4.8b
+    smull2  v7.8h, v2.16b, v4.16b
+    smlal   v6.8h, v3.8b, v5.8b
+    smlal2  v7.8h, v3.16b, v5.16b
+    saddlp  v6.4s, v6.8h
+    sadalp  v6.4s, v7.8h
+    .endif
+    addv    s6, v6.4s
+    mov     v22.s[1], v6.s[0]
+
+    ldr     s19, [x11]
+    fcvtl   v19.4s, v19.4h              /* weight scales */
+    ldr     d20, [x12]                  /* tok0 act scales */
+    ldr     d24, [x16]                  /* tok1 act scales */
+    scvtf   v18.2s, v18.2s
+    scvtf   v22.2s, v22.2s
+    fmul    v20.2s, v19.2s, v20.2s      /* ws*as0 */
+    fmul    v24.2s, v19.2s, v24.2s      /* ws*as1 */
+    fmadd   s17, s18, s20, s17
+    dup     s18, v18.s[1]
+    fmla    s17, s18, v20.s[1]
+    fmov    s6, s24
+    fmadd   s23, s22, s6, s23
+    dup     s22, v22.s[1]
+    dup     s6, v24.s[1]
+    fmadd   s23, s22, s6, s23
+.L2_store:
+    faddp   v16.4s, v16.4s, v16.4s
+    faddp   s16, v16.2s
+    fadd    s16, s16, s17
+    str     s16, [x3], #4
+    faddp   v21.4s, v21.4s, v21.4s
+    faddp   s21, v21.2s
+    fadd    s21, s21, s23
+    str     s21, [x4], #4
+    add     x0, x0, x14
+    subs    x5, x5, #1
+    b.ne    .L2_row
+    ldp     x19, x20, [sp], #16
+.L2_done:
+    ret
+
 /* x0=128-byte header. Return w0=projection mask plus bit 7 for embedding,
  * or -1 on unsupported flags. Clobbers x0-x3 and NZCV. Caller validates
  * dimensions and tensor spans separately. */
