@@ -18,7 +18,7 @@ Environment:
   ASM_LLM_SYSTEM   default: "You are a helpful assistant. Answer briefly and directly."
   ASM_LLM_TIMEOUT  default: 300 seconds
   ASM_LLM_HOST     default: 127.0.0.1
-  ASM_LLM_PORT     default: 8081
+  ASM_LLM_PORT     default: 8091
   ASM_LLM_PROMPT_CHARS default: 4000 (prompt budget before compaction)
   ASM_LLM_DEBUG    default: 0 (1 = prompt sizes + tracebacks on stderr)
 """
@@ -36,7 +36,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BIN = str(ROOT / "01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm")
-DEFAULT_MODEL = str(ROOT.parent / "models" / "qwen35-2b-q4_0-v3.max4k.asmbin")
+DEFAULT_MODEL = str(ROOT.parent / "models" / "qwen35-2b-q4_0-v3.max64k.asmbin")
 DEBUG = os.environ.get("ASM_LLM_DEBUG", "0") == "1"
 
 
@@ -388,7 +388,7 @@ def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
     model_path = model
     # Allow short aliases.
     aliases = {
-        "qwen35-2b": str(ROOT.parent / "models" / "qwen35-2b-q4_0-v3.max4k.asmbin"),
+        "qwen35-2b": str(ROOT.parent / "models" / "qwen35-2b-q4_0-v3.max64k.asmbin"),
         "qwen35-4b": str(ROOT.parent / "models" / "qwen35-4b-q4_0-v3.max4k.asmbin"),
         "lfm3": str(ROOT.parent / "models" / "lfm3-1.7b-qad-q4_0.max64k.asmbin"),
     }
@@ -592,7 +592,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     host = os.environ.get("ASM_LLM_HOST", "127.0.0.1")
-    port = _env_int("ASM_LLM_PORT", 8081, 1, 65535)
+    port = _env_int("ASM_LLM_PORT", 8091, 1, 65535)
+    ThreadingHTTPServer.allow_reuse_address = True
     srv = ThreadingHTTPServer((host, port), Handler)
     print(f"asm-llm OpenAI shim listening on http://{host}:{port}/v1", flush=True)
     print(f"  bin={os.environ.get('ASM_LLM_BIN', DEFAULT_BIN)}", flush=True)
