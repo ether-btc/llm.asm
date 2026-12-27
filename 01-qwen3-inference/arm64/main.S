@@ -725,6 +725,7 @@ decode:
     bl      write_cstr
     mov     x0, #2
     mov     x1, #MAX_PROMPT_TOKENS
+    sub     x1, x1, #64
     bl      write_u64
     mov     x0, #2
     address x1, newline

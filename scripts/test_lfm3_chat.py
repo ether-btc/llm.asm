@@ -50,6 +50,8 @@ def main():
         fail('reset missing pos stats', (out[-300:], err[-200:]))
     tok1, pos1 = map(int, stats[0])
     tok2, pos2 = map(int, stats[1])
+    if pos1 != tok1 - 1:
+        fail('pre-reset pos invariant', (stats[:2],))
     if pos2 >= pos1:
         fail('reset pos not rewound', (stats[:2],))
     if pos2 != tok2:
