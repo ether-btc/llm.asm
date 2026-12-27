@@ -1,9 +1,9 @@
 # llm.asm ARM64 Phase 1 — LFM3 adaptation plan (pausable/resumable)
 
-Status: **COMPLETE (Phase 1 LFM3 on Pi 500, pausable/resumable)** (2026-12-26)
+Status: **COMPLETE (Phase 1 LFM3 on Pi 500, pausable/resumable)** (2026-12-27)
 Owner: agent session on this Pi 500
-Last action: security hardening + loader-guard pass (`adb09f3`..`b71e26d`): chat turn/input bounds, .asmbin header/offset/overflow/range validation, tokenizer tok-relative bounds, layer-scan section/end checks, forward bad-token `g_model_err` propagation, deterministic 94-case asmbin mutator guard (`scripts/test_loader_guards.py`, `make ... guard-smoke`), stale forward-header cleanup. Qwen3 smoke PASS; LFM3 8-token greedy parity PASS.
-Next action (optional): 4tok prefill / Q4+decode kernel tuning (bandwidth-bound), 64k soak (skipped), broader llama.cpp parity/bench only after asm path matches (skipped by constraint). Remaining hardening gap: loader/forward not formally proven for every inner field deref (sectional/end-range checks + mutator smoke in place).
+Last action: LFM3 polish pass (2026-12-27): threaded Q4 projection paths (1tok `83f1092`, 2tok/4tok prefill `806884b`) via `matmul_q4_0_{1,2,4}tok_range` + worker `--wrap` splitters; confirmed lm_head Q6_K already threaded (`lfm3_lm_head_parallel`); fixed pre-existing `THREADS=0` build break (`b4bff34`, guarded unconditional worker refs). `make ... check` green (smoke PASS 7/56, guard-smoke ok 149 reject 21 no-crash, parity-smoke ok 10 cases, chat-smoke ok 3 cases).
+Next action (optional): only if measured need appears — deeper Q4 kernel micro-opts / batched-attention tuning (bandwidth-bound), 64k soak (skipped), broader llama.cpp bench (skipped by constraint). Remaining hardening gap: loader/forward not formally proven for every inner field deref (sectional/end-range checks + 149-case mutator smoke in place). mcode judge unavailable this pass (token plan limit).
 
 ## 0. Goal (exact)
 
@@ -108,7 +108,7 @@ Legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[!]` blocked, `[-]` skipped 
 - [x] M2.4 `01-qwen3-inference/arm64/text.S` / tokenizer path: support LFM3 tokenizer format/ids (BOS/EOS/pad/special tokens from header or LFM3 defaults). **Done 2026-12-25 (minimal).** Core BPE unchanged (same b2t/offsets/ht layout). Added arch-aware chat template selection via `g_model_arch`: Qwen3 template unchanged; LFM3 template uses LFM3 token IDs (`<|im_start|>user\n` / `<|im_end|>\n<|im_start|>assistant\n<think>\n</think>\n`). CLS/VT tables not yet used (defer). Qwen3 smoke PASS.
 
 ### Milestone 3 — LFM3 forward pass (core)
-- [~] M3.1 `01-qwen3-inference/arm64/lfm3_forward.S` (new): model init + forward for LFM3. **Correctness fixed 2026-12-26; perf pending.**
+- [~] M3.1 `01-qwen3-inference/arm64/lfm3_forward.S` (new): model init + forward for LFM3. **Correctness fixed 2026-12-26; Q4 projections threaded 2026-12-27 (1/2/4tok row-split workers).**
   - [x] `model_init_lfm3`: validates v7 header, fills ctx dims/pointers/EOS/rot pointers, allocates arena (scratch + KV cache + conv state + logits), defaults max_seq to exported header max_seq (64k-capable); user override clamped to header max.
   - [x] Layer metadata walk in init (v7 on-disk layout -> per-layer `LFM3_LM_*` records: kind/norms/weight ptrs/FFN ptrs/next).
   - [x] `emb_row_q6k` ported (Q6_K dequant). **Fixed 2026-12-26:** exporter stores permuted q (`rows_q6` transpose); dequant now unpermutes on read (embedding + tied lm_head).
@@ -118,8 +118,9 @@ Legend: `[ ]` todo, `[~]` in progress, `[x]` done, `[!]` blocked, `[-]` skipped 
   - [x] Correctness pass (2026-12-26): root cause was Q6_K dequant permutation, not conv/attn/rope/cache. Greedy parity vs llama.cpp (`Hello`, 8 tokens): asm `20,358,998,1171,310,1341,836,278` == llama.cpp. Coherent chat output confirmed (`-p "Hello" -n 32 --raw`).
   - [~] lm_head perf: fused Q6_K dequant+dot (no temp buffer), NEON 16-wide inner loop, linear q layout in exporter/runtime (re-export required). 16 tokens / 5.82s wall incl. load on Pi 500 (single-thread build). Further: dedicated Q6_K matvec kernel / better blocking.
   - [~] Reuse shared matmul/rmsnorm/rope/exp/silu kernels where shapes match; LFM3-specific kernels still minimal/scalar in places (attn core scalar).
+  - [x] Q4 projection matmuls threaded (1tok/2tok/4tok range workers, THREADS=1); lm_head Q6_K already threaded via `lfm3_lm_head_parallel`.
   - Qwen3 smoke still PASS after each rebuild.
-- [ ] M3.2 `01-qwen3-inference/arm64/lfm3_kernels.S` (new, only if needed): conv1d/short-conv kernel, sandwich-norm helper, partial-RoPE variant, sliding-window KV addressing. Not needed for correctness; perf-only follow-up.
+- [-] M3.2 `01-qwen3-inference/arm64/lfm3_kernels.S` (new, only if needed): conv1d/short-conv kernel, sandwich-norm helper, partial-RoPE variant, sliding-window KV addressing. Skipped (not needed for correctness; no measured perf case justified it).
 - [x] M3.3 Quant/kernel decision: QAD-Q4_0 source uses Q4_0 projections (existing `matmul_q4_0` path) + Q6_K embedding (new `emb_row_q6k`/`dot_q6k_xb`). No Q4_K matmul kernel needed.
 - [x] M3.4 Dispatch/coexistence: Qwen3 path unchanged; LFM3 selected by v7 magic (`main.S`/`lfm3_forward.S`). No invasive `transformer.S` refactor.
 
@@ -255,7 +256,8 @@ cd /mnt/usb32/omp-work && git clone --depth 1 https://github.com/alesha-pro/llm.
 - Bounded benchmark: same 32-token input, QAD-Q4_0 model, `-t 4`, identical DOTPROD/THREADS/TEXT/PREFILL build flags, 8 generated tokens. Five alternating runs after one warm-up per version: 2tok `c130375` median 3184 ms (10.05 tokens/s); 4tok `3be305b` median 2654 ms (12.06 tokens/s). Prefill latency fell 16.6%; throughput rose 20.0%. Generated token IDs matched. This is a short-prompt measurement, not a long-context benchmark.
 
 ### Next priorities
-1. Resume the scoped loader-hardening review, fixing concrete validation gaps one at a time.
+1. Optional only: deeper Q4 kernel micro-opts / batched-attention tuning if measured need appears (bandwidth-bound). No 64k soak. No llama.cpp bench unless requested and parity remains green.
+2. Keep `make ... DOTPROD=1 THREADS=1 TEXT=1 PREFILL=1 check` green on any further change.
 
 ## 2026-12-26 longer-prefill benchmark
 - Same model/build flags (`DOTPROD=1 THREADS=1 TEXT=1 PREFILL=1`, `-t 4`), deterministic token prompts, 1 generated token, alternating 2tok (`c130375`) / 4tok (`b2bfd15` tree), 1 warmup + 3 measured runs each.
@@ -278,6 +280,12 @@ cd /mnt/usb32/omp-work && git clone --depth 1 https://github.com/alesha-pro/llm.
 ## 2026-12-26 4tok boundary parity
 - Compared 2tok (`c130375`) vs 4tok (`3be305b`/`a772f41` tree) generated tokens on deterministic `--tokens` prompts, `-n 8`: lengths 1,4,5,7,8,31,32,33,64,255,256,257,258,260,264 and a random 260-token prompt. All matched.
 - Covers sliding-window boundary crossing (256) end-to-end. Does not inspect internal buffers.
+
+## 2026-12-27 threading polish
+- `83f1092`: added `matmul_q4_0_range` and threaded 1-token LFM3 Q4 projection path (`--wrap=matmul_q4_0_range`, worker row split). Smoke/parity green.
+- `806884b`: added `matmul_q4_0_2tok_range` / `matmul_q4_0_4tok_range` + worker wrappers; 2tok/4tok prefill projection calls use range entry points (4tok passes ctx ptr for qx/out arrays). `make ... check` exit 0 (smoke 7/56, guard-smoke 149 reject/21 no-crash, parity-smoke 10 cases, chat-smoke 3 cases); `test_q4_4tok.py` OK.
+- `b4bff34`: lm_head Q6_K path was already threaded (`lfm3_lm_head_parallel` -> `lfm3_lm_head_range`/`dot_q6k_q8k256`); fixed pre-existing `THREADS=0` link failure by guarding unconditional `worker_count/worker_slots` refs with `.ifdef THREADS`. THREADS=0 build OK; THREADS=1 smoke/parity green.
+- mcode judge requested but unavailable (token plan limit). No code changes beyond the commits above.
 
 ## 2026-12-26 4tok internal-state parity
 - Compared 4tok and 2tok against sequential 1tok reference on the real model (`lfm3-1.7b-qad-q4_0.max64k.asmbin`) via a throwaway C harness linked against the asm objects. Cases: n=1,2,3,4,5,7,8,32,33 at pos 0; n=4 at pos 252,253,254,255; n=8 at pos 252,253. Conv state and KV cache bytes matched exactly in all cases.

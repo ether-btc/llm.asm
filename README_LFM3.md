@@ -17,6 +17,9 @@ Binary: `01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm`
 # Qwen3 baseline (must stay green)
 make -C 01-qwen3-inference/arm64 DOTPROD=1 THREADS=1 TEXT=1 smoke
 
+# Full gate (smoke + loader guard + LFM3 parity + chat smoke)
+make -C 01-qwen3-inference/arm64 DOTPROD=1 THREADS=1 TEXT=1 PREFILL=1 check
+
 # LFM3 greedy parity (8 tokens, raw)
 timeout 600 ./01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm \
   -m ../models/lfm3-1.7b-qad-q4_0.max64k.asmbin \
