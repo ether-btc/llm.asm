@@ -866,9 +866,16 @@ lfm3_model_init:
     mov     x27, #LFM3_LM_SIZE
     mul     x27, x27, x13
     str     x28, [x19, #LFM3_CTX_LAYER_META]
-    add     x28, x28, x27
+    adds    x28, x28, x27
+    b.cs    .lmi_bad
     /* dynamic cursor for per-layer conv/KV allocations */
     str     x28, [x19, #LFM3_CTX_CONV_STATE]   /* reuse field as alloc cursor */
+    /* fixed+meta layout must fit arena */
+    ldr     x27, [x19, #CTX_ARENA_BASE]
+    ldr     x11, [x19, #CTX_ARENA_SIZE]
+    add     x27, x27, x11
+    cmp     x28, x27
+    b.hi    .lmi_bad
     /* --- walk layers to fill metadata --- */
     ldr     x5, [x19, #CTX_LAYERS_PTR]   /* cursor */
     ldr     x6, [x19, #LFM3_CTX_LAYER_META]
