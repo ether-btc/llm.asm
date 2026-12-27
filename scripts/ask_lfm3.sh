@@ -27,7 +27,7 @@ usage: ask_lfm3.sh [options] [PROMPT]
   --chat               interactive chat REPL (keeps model loaded)
   -n, --max-tokens N   max generated tokens (default: 128)
   -t, --threads N      CPU threads (default: 2; responsive on Pi)
-  --temp N             temperature (default: 0)
+  --temp N             temperature in hundredths (default: 0 = greedy, 60 = 0.60)
   --system TEXT        system prompt
   --think              allow thinking (default: no-think)
   --raw                raw prompt mode (no chat template)
@@ -39,22 +39,24 @@ env: LFM3_BIN LFM3_MODEL LFM3_THREADS LFM3_NICE LFM3_MAX_TOKENS LFM3_TEMP LFM3_S
 EOF
 }
 
+need_arg() { if [ "${2:-0}" -lt 2 ]; then echo "ask_lfm3.sh: $1 requires a value" >&2; exit 2; fi; }
+
 while [ $# -gt 0 ]; do
 	case "$1" in
-		--prompt) PROMPT="${2-}"; shift 2 ;;
+		--prompt) need_arg "$1" "$#"; PROMPT="$2"; shift 2 ;;
 		--stdin) MODE="stdin"; shift ;;
 		--chat) MODE="chat"; shift ;;
-		-n|--max-tokens) MAX_TOKENS="${2-}"; shift 2 ;;
-		-t|--threads) THREADS="${2-}"; shift 2 ;;
-		--temp) TEMP="${2-}"; shift 2 ;;
-		--system) SYSTEM="${2-}"; shift 2 ;;
+		-n|--max-tokens) need_arg "$1" "$#"; MAX_TOKENS="$2"; shift 2 ;;
+		-t|--threads) need_arg "$1" "$#"; THREADS="$2"; shift 2 ;;
+		--temp) need_arg "$1" "$#"; TEMP="$2"; shift 2 ;;
+		--system) need_arg "$1" "$#"; SYSTEM="$2"; shift 2 ;;
 		--think) THINK=1; shift ;;
 		--raw) RAW=1; shift ;;
 		--metrics) SHOW_METRICS=1; shift ;;
-		--model) MODEL="${2-}"; shift 2 ;;
-		--bin) BIN="${2-}"; shift 2 ;;
+		--model) need_arg "$1" "$#"; MODEL="$2"; shift 2 ;;
+		--bin) need_arg "$1" "$#"; BIN="$2"; shift 2 ;;
 		-h|--help) usage; exit 0 ;;
-		--) shift; PROMPT="${*}"; break ;;
+		--) shift; PROMPT="${*:-}"; break ;;
 		-*) echo "ask_lfm3.sh: unknown option: $1" >&2; usage; exit 2 ;;
 		*) if [ -z "$PROMPT" ]; then PROMPT="$1"; else PROMPT="$PROMPT $1"; fi; shift ;;
 	esac
