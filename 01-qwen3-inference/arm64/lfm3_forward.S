@@ -36,7 +36,7 @@ lfm3_model_init:
     b.ne    .lmi_bad
     ldr     x9, [x20, #LFM3_HDR_FILE_SIZE]
     cmp     x9, x21
-    b.hi    .lmi_bad
+    b.ne    .lmi_bad
     /* basic dim/offset sanity */
     ldr     w9, [x20, #LFM3_HDR_DIM]
     cbz     w9, .lmi_bad
@@ -62,18 +62,38 @@ lfm3_model_init:
     ldr     w10, [x20, #LFM3_HDR_MAX_SEQ]
     cbz     w10, .lmi_bad
     ldr     x10, [x20, #LFM3_HDR_OFF_EMBED]
+    cmp     x10, #128
+    b.lo    .lmi_bad
+    tst     x10, #63
+    b.ne    .lmi_bad
     cmp     x10, x21
     b.hs    .lmi_bad
     ldr     x10, [x20, #LFM3_HDR_OFF_LAYERS]
+    cmp     x10, #128
+    b.lo    .lmi_bad
+    tst     x10, #63
+    b.ne    .lmi_bad
     cmp     x10, x21
     b.hs    .lmi_bad
     ldr     x10, [x20, #LFM3_HDR_OFF_FINAL_NORM]
+    cmp     x10, #128
+    b.lo    .lmi_bad
+    tst     x10, #63
+    b.ne    .lmi_bad
     cmp     x10, x21
     b.hs    .lmi_bad
     ldr     x10, [x20, #LFM3_HDR_OFF_ROT]
+    cmp     x10, #128
+    b.lo    .lmi_bad
+    tst     x10, #63
+    b.ne    .lmi_bad
     cmp     x10, x21
     b.hs    .lmi_bad
     ldr     x10, [x20, #LFM3_HDR_OFF_TOKENIZER]
+    cmp     x10, #128
+    b.lo    .lmi_bad
+    tst     x10, #63
+    b.ne    .lmi_bad
     cmp     x10, x21
     b.hs    .lmi_bad
     ldr     x10, [x20, #LFM3_HDR_OFF_LM_HEAD]
