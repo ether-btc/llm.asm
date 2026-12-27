@@ -3260,31 +3260,6 @@ lfm3_conv_op:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #128
     ret
-/* dot_f32(x0=a, x1=b, x2=n) -> s0 */
-dot_f32:
-    movi    v0.4s, #0
-    movi    v1.4s, #0
-    movi    v2.4s, #0
-    movi    v3.4s, #0
-    lsr     x3, x2, #4
-    cbz     x3, .dot_tail
-1:  ldp     q4, q5, [x0], #32
-    ldp     q6, q7, [x1], #32
-    fmla    v0.4s, v4.4s, v6.4s
-    fmla    v1.4s, v5.4s, v7.4s
-    ldp     q4, q5, [x0], #32
-    ldp     q6, q7, [x1], #32
-    fmla    v2.4s, v4.4s, v6.4s
-    fmla    v3.4s, v5.4s, v7.4s
-    subs    x3, x3, #1
-    b.ne    1b
-.dot_tail:
-    fadd    v0.4s, v0.4s, v1.4s
-    fadd    v2.4s, v2.4s, v3.4s
-    fadd    v0.4s, v0.4s, v2.4s
-    faddp   v0.4s, v0.4s, v0.4s
-    faddp   s0, v0.2s
-    ret
 
 /* emb_row_q6k: dequant one Q6_K row to f32 (linear order).
  * Row layout (exporter rows_q6, linear): q[K] int8 (value-32), sc[K/16] int8, d[K/256] fp16.
@@ -3571,58 +3546,6 @@ lfm3_lm_head_range:
     ldp     x29, x30, [sp], #64
     ret
 
-/* dot_q6k_xb: dot(dequant_q6k(row), xb_f32) -> s0.
- * Linear Q6_K layout, fused (no temp buffer). NEON 16-wide inner loop.
- * x0=row ptr, x1=xb f32[dim], x2=dim (multiple of 256)
- */
-dot_q6k_xb:
-    add     x9, x0, x2                      /* sc base */
-    add     x10, x9, x2, lsr #4             /* d base */
-    mov     x11, x0                         /* q ptr */
-    mov     x12, x1                         /* xb ptr */
-    mov     x13, x2                         /* remaining */
-    movi    v0.4s, #0                       /* acc */
-.dq_blk:
-    cbz     x13, .dq_done
-    ldr     h4, [x10], #2                   /* d fp16 */
-    fcvt    s4, h4
-    mov     x14, #16                        /* 16 groups */
-.dq_grp:
-    ldrsb   w15, [x9], #1                   /* scale int8 */
-    scvtf   s1, w15
-    fmul    s1, s1, s4                      /* d*sc (scalar) */
-    dup     v1.4s, v1.s[0]                  /* broadcast scale */
-
-    /* 16 q bytes -> 16 f32 -> scaled dot with 16 xb f32 */
-    ld1     {v16.16b}, [x11], #16
-    sxtl    v17.8h, v16.8b
-    sxtl2   v18.8h, v16.16b
-    sxtl    v19.4s, v17.4h
-    sxtl2   v20.4s, v17.8h
-    sxtl    v21.4s, v18.4h
-    sxtl2   v22.4s, v18.8h
-    scvtf   v19.4s, v19.4s
-    scvtf   v20.4s, v20.4s
-    scvtf   v21.4s, v21.4s
-    scvtf   v22.4s, v22.4s
-    fmul    v19.4s, v19.4s, v1.4s
-    fmul    v20.4s, v20.4s, v1.4s
-    fmul    v21.4s, v21.4s, v1.4s
-    fmul    v22.4s, v22.4s, v1.4s
-    ld1     {v23.4s, v24.4s, v25.4s, v26.4s}, [x12], #64
-    fmla    v0.4s, v19.4s, v23.4s
-    fmla    v0.4s, v20.4s, v24.4s
-    fmla    v0.4s, v21.4s, v25.4s
-    fmla    v0.4s, v22.4s, v26.4s
-
-    subs    x14, x14, #1
-    b.ne    .dq_grp
-    subs    x13, x13, #256
-    b.ne    .dq_blk
-.dq_done:
-    faddp   v0.4s, v0.4s, v0.4s
-    faddp   s0, v0.2s
-    ret
 
     .text
 
