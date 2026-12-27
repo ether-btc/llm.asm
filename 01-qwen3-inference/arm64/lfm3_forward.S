@@ -849,47 +849,60 @@ lfm3_model_init:
     add     x10, x5, #64                 /* norms base */
     str     x10, [x8, #LFM3_LM_NORM0]
     lsl     x11, x12, #2                 /* dim*4 */
-    add     x10, x10, x11
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
     str     x10, [x8, #LFM3_LM_NORM1]
-    add     x10, x10, x11
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
     str     x10, [x8, #LFM3_LM_NORM2]
-    add     x10, x10, x11
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
     str     x10, [x8, #LFM3_LM_NORM3]
-    add     x10, x10, x11                /* end of norms */
+    adds    x10, x10, x11
+    b.cs    .lmi_bad                /* end of norms */
     cmp     w9, #KIND_CONV
     b.eq    .lmi_conv
     /* attention: q_norm, k_norm */
     str     x10, [x8, #LFM3_LM_W0]       /* q_norm ptr */
     lsl     x11, x16, #2                 /* head_dim*4 */
-    add     x10, x10, x11
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
     str     x10, [x8, #LFM3_LM_W1]       /* k_norm ptr */
-    add     x10, x10, x11
-    add     x10, x10, #63
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
+    adds    x10, x10, #63
+    b.cs    .lmi_bad
     and     x10, x10, #-64
     /* q proj [dim, dim] */
     str     x10, [x8, #LFM3_LM_W2]
     mul     x11, x12, x17
-    add     x10, x10, x11
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
     /* k proj [kv_dim, dim] */
     str     x10, [x8, #LFM3_LM_W3]
     mul     x11, x15, x16
     mul     x11, x11, x17
-    add     x10, x10, x11
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
     /* v proj [kv_dim, dim] */
     str     x10, [x8, #LFM3_LM_W4]
     mul     x11, x15, x16
     mul     x11, x11, x17
-    add     x10, x10, x11
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
     /* gate proj [n_heads, dim] */
     str     x10, [x8, #LFM3_LM_CONV_STATE] /* temp store gate ptr */
     mul     x11, x14, x17
-    add     x10, x10, x11
-    add     x10, x10, #63
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
+    adds    x10, x10, #63
+    b.cs    .lmi_bad
     and     x10, x10, #-64
     /* out proj [dim, dim] */
     str     x10, [x8, #LFM3_LM_OUT_PROJ] /* temp store out ptr */
     mul     x11, x12, x17
-    add     x10, x10, x11
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
     /* per-layer KV cache */
     ldr     x11, [x19, #CTX_MAX_SEQ]
     cmp     w9, #KIND_NEAR
@@ -907,62 +920,78 @@ lfm3_model_init:
     mul     x27, x15, x16            /* n_kv * head_dim */
     mul     x27, x27, x11            /* * cap */
     lsl     x27, x27, #1             /* fp16 bytes */
-    add     x3, x3, x27
+    adds    x3, x3, x27
+    b.cs    .lmi_bad
     /* V cache */
     str     x3, [x8, #LFM3_LM_V_CACHE]
-    add     x3, x3, x27
-    add     x3, x3, #63
+    adds    x3, x3, x27
+    b.cs    .lmi_bad
+    adds    x3, x3, #63
+    b.cs    .lmi_bad
     and     x3, x3, #-64
     b       .lmi_ffn
 .lmi_conv:
-    add     x10, x10, #63
+    adds    x10, x10, #63
+    b.cs    .lmi_bad
     and     x10, x10, #-64
     /* in_proj [3*dim, dim] */
     str     x10, [x8, #LFM3_LM_W0]
     mov     x11, #3
     mul     x11, x11, x12
     mul     x11, x11, x17
-    add     x10, x10, x11
-    add     x10, x10, #63
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
+    adds    x10, x10, #63
+    b.cs    .lmi_bad
     and     x10, x10, #-64
     /* taps [TAPS, dim] f32 */
     str     x10, [x8, #LFM3_LM_W1]
     mov     x11, #LFM3_TAPS
     mul     x11, x11, x12
     lsl     x11, x11, #2
-    add     x10, x10, x11
-    add     x10, x10, #63
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
+    adds    x10, x10, #63
+    b.cs    .lmi_bad
     and     x10, x10, #-64
     /* out_proj [dim, dim] */
     str     x10, [x8, #LFM3_LM_W2]
     mul     x11, x12, x17
-    add     x10, x10, x11
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
     /* conv runtime state */
     str     x3, [x8, #LFM3_LM_CONV_STATE]
     mov     x11, #LFM3_TAPS
     add     x11, x11, #4
     mul     x11, x11, x12
     lsl     x11, x11, #2
-    add     x3, x3, x11
-    add     x3, x3, #63
+    adds    x3, x3, x11
+    b.cs    .lmi_bad
+    adds    x3, x3, #63
+    b.cs    .lmi_bad
     and     x3, x3, #-64
 .lmi_ffn:
-    add     x10, x10, #63
+    adds    x10, x10, #63
+    b.cs    .lmi_bad
     and     x10, x10, #-64
     /* ffn_gate [hidden, dim] */
     str     x10, [x8, #LFM3_LM_FFN_GATE]
     mul     x11, x13, x17
-    add     x10, x10, x11
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
     /* ffn_up [hidden, dim] */
     str     x10, [x8, #LFM3_LM_FFN_UP]
     mul     x11, x13, x17
-    add     x10, x10, x11
-    add     x10, x10, #63
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
+    adds    x10, x10, #63
+    b.cs    .lmi_bad
     and     x10, x10, #-64
     /* ffn_down [dim, hidden] */
     str     x10, [x8, #LFM3_LM_FFN_DOWN]
     mul     x11, x12, x21
-    add     x10, x10, x11
+    adds    x10, x10, x11
+    b.cs    .lmi_bad
     str     x10, [x8, #LFM3_LM_NEXT]     /* next layer start (unaligned; loop aligns) */
     add     x6, x6, #LFM3_LM_SIZE
     mov     x5, x10
