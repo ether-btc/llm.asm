@@ -3051,30 +3051,44 @@ lfm3_conv_core:
     mul     x11, x11, x22
     lsl     x11, x11, #2                 /* slot offset bytes */
     add     x11, x26, x11                /* slot ptr */
-    mov     x12, #0
+    mov     x12, x22
+    mov     x9, x23
+    mov     x14, x25
+    mov     x15, x11
 .cv_store:
-    cmp     x12, x22
-    b.hs    .cv_store_done
-    add     x9, x23, x12, lsl #2
-    ldr     s0, [x9]
-    add     x9, x25, x12, lsl #2
-    ldr     s1, [x9]
-    fmul    s0, s0, s1
-    add     x9, x11, x12, lsl #2
-    str     s0, [x9]
-    add     x12, x12, #1
+    cmp     x12, #4
+    b.lo    .cv_store_tail
+    ld1     {v0.4s}, [x9], #16
+    ld1     {v1.4s}, [x14], #16
+    fmul    v0.4s, v0.4s, v1.4s
+    st1     {v0.4s}, [x15], #16
+    sub     x12, x12, #4
     b       .cv_store
+.cv_store_tail:
+    cbz     x12, .cv_store_done
+    ldr     s0, [x9], #4
+    ldr     s1, [x14], #4
+    fmul    s0, s0, s1
+    str     s0, [x15], #4
+    subs    x12, x12, #1
+    b.ne    .cv_store_tail
 .cv_store_done:
 
     /* zero output */
-    mov     x12, #0
+    mov     x12, x22
+    mov     x9, x28
+    movi    v0.4s, #0
 .cv_zero:
-    cmp     x12, x22
-    b.hs    .cv_taps
-    add     x9, x28, x12, lsl #2
-    str     wzr, [x9]
-    add     x12, x12, #1
+    cmp     x12, #4
+    b.lo    .cv_zero_tail
+    st1     {v0.4s}, [x9], #16
+    sub     x12, x12, #4
     b       .cv_zero
+.cv_zero_tail:
+    cbz     x12, .cv_taps
+    str     wzr, [x9], #4
+    subs    x12, x12, #1
+    b.ne    .cv_zero_tail
 
 .cv_taps:
     mov     x13, #0                      /* tap t */
@@ -3097,40 +3111,55 @@ lfm3_conv_core:
     lsl     x16, x16, #2
     add     x16, x27, x16
     /* out[i] += tap[t][i] * u[p][i] */
-    mov     x12, #0
+    mov     x12, x22
+    mov     x9, x28
+    mov     x10, x15
+    mov     x17, x16
 .cv_acc:
-    cmp     x12, x22
-    b.hs    .cv_tap_next
-    add     x9, x28, x12, lsl #2
-    ldr     s0, [x9]                     /* out */
-    add     x9, x15, x12, lsl #2
-    ldr     s1, [x9]                     /* u[p] */
-    add     x9, x16, x12, lsl #2
-    ldr     s2, [x9]                     /* tap */
-    fmadd   s0, s1, s2, s0
-    add     x9, x28, x12, lsl #2
-    str     s0, [x9]
-    add     x12, x12, #1
+    cmp     x12, #4
+    b.lo    .cv_acc_tail
+    ld1     {v0.4s}, [x9]
+    ld1     {v1.4s}, [x10], #16
+    ld1     {v2.4s}, [x17], #16
+    fmla    v0.4s, v1.4s, v2.4s
+    st1     {v0.4s}, [x9], #16
+    sub     x12, x12, #4
     b       .cv_acc
+.cv_acc_tail:
+    cbz     x12, .cv_tap_next
+    ldr     s0, [x9]
+    ldr     s1, [x10], #4
+    ldr     s2, [x17], #4
+    fmadd   s0, s1, s2, s0
+    str     s0, [x9], #4
+    subs    x12, x12, #1
+    b.ne    .cv_acc_tail
 .cv_tap_next:
     add     x13, x13, #1
     b       .cv_tap_loop
 
 .cv_gate:
     /* out[i] *= seg1[i] (C gate) */
-    mov     x12, #0
+    mov     x12, x22
+    mov     x9, x28
+    mov     x10, x24
 .cv_gate_loop:
-    cmp     x12, x22
-    b.hs    .cv_core_done
-    add     x9, x28, x12, lsl #2
-    ldr     s0, [x9]
-    add     x9, x24, x12, lsl #2
-    ldr     s1, [x9]
-    fmul    s0, s0, s1
-    add     x9, x28, x12, lsl #2
-    str     s0, [x9]
-    add     x12, x12, #1
+    cmp     x12, #4
+    b.lo    .cv_gate_tail
+    ld1     {v0.4s}, [x9]
+    ld1     {v1.4s}, [x10], #16
+    fmul    v0.4s, v0.4s, v1.4s
+    st1     {v0.4s}, [x9], #16
+    sub     x12, x12, #4
     b       .cv_gate_loop
+.cv_gate_tail:
+    cbz     x12, .cv_core_done
+    ldr     s0, [x9]
+    ldr     s1, [x10], #4
+    fmul    s0, s0, s1
+    str     s0, [x9], #4
+    subs    x12, x12, #1
+    b.ne    .cv_gate_tail
 .cv_core_done:
     ldp     x27, x28, [sp, #80]
     ldp     x25, x26, [sp, #64]
