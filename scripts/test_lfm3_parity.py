@@ -2,7 +2,7 @@
 import os, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, '01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm')
+CMD = sys.argv[1:] or [os.path.join(ROOT, '01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm')]
 MODEL = os.path.join(ROOT, '../models/lfm3-1.7b-qad-q4_0.max64k.asmbin')
 
 # Bounded greedy cases. "Hello" token sequence is the llama.cpp-verified reference
@@ -34,12 +34,12 @@ CASES = [
 ]
 
 def run(args, timeout=120):
-    r = subprocess.run([BIN, '-m', MODEL] + args, stdout=subprocess.PIPE,
+    r = subprocess.run(CMD + ['-m', MODEL] + args, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, timeout=timeout)
     return r.returncode, r.stdout.decode('utf-8', errors='ignore')
 
 def main():
-    assert os.path.exists(BIN), BIN
+    assert os.path.exists(CMD[-1]), CMD
     assert os.path.exists(MODEL), MODEL
     for c in CASES:
         rc, out = run(c['args'])

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-import os, random, struct, subprocess, tempfile
+import os, random, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, '01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm')
+CMD = sys.argv[1:] or [os.path.join(ROOT, '01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm')]
 GOOD = os.path.join(ROOT, '../models/lfm3-1.7b-qad-q4_0.max64k.asmbin')
 
 def run(model, timeout=20):
-    r = subprocess.run([BIN, '-m', model, '--tokens', '1', '-n', '1', '--print-tokens'],
+    r = subprocess.run(CMD + ['-m', model, '--tokens', '1', '-n', '1', '--print-tokens'],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
     return r.returncode, r.stdout
 
@@ -228,7 +228,7 @@ def test_full_model_cases():
 
 
 def main():
-    if not os.path.exists(BIN): raise SystemExit(f'missing {BIN}')
+    if not os.path.exists(CMD[-1]): raise SystemExit(f'missing {CMD}')
     if not os.path.exists(GOOD): raise SystemExit(f'missing {GOOD}')
     for name, b in mutate_header_fields(): expect_bad(name, b)
     prefix = read_prefix()

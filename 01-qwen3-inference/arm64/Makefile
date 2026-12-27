@@ -59,10 +59,10 @@ smoke: $(ARM_BUILD)/asm-llm
 	cd ../.. && python3 01-qwen3-inference/arm64/test_parity.py --smoke $(RUNNER) 01-qwen3-inference/arm64/$<
 
 guard-smoke: $(ARM_BUILD)/asm-llm
-	cd ../.. && python3 scripts/test_loader_guards.py
+	cd ../.. && python3 scripts/test_loader_guards.py $(RUNNER) 01-qwen3-inference/arm64/$<
 
 parity-smoke: $(ARM_BUILD)/asm-llm
-	cd ../.. && python3 scripts/test_lfm3_parity.py
+	cd ../.. && python3 scripts/test_lfm3_parity.py $(RUNNER) 01-qwen3-inference/arm64/$<
 
 check: smoke guard-smoke parity-smoke
 
