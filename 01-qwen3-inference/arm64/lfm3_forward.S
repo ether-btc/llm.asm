@@ -252,11 +252,15 @@ lfm3_model_init:
     str     x9, [x19, #LFM3_CTX_COS_FULL]
     str     x11, [x19, #LFM3_CTX_COS_NEAR]
     ldr     x9, [x20, #LFM3_HDR_OFF_TOKENIZER]
+    ldr     x11, [x20, #LFM3_HDR_OFF_EMBED]
+    cmp     x11, x9
+    b.ls    .lmi_bad
     add     x23, x20, x9
-    /* tokenizer table ranges (relative to tok header) */
-    sub     x28, x21, x9             /* max tok-relative end */
+    /* tokenizer table ranges (relative to tok header, bounded by embed) */
+    sub     x28, x11, x9             /* max tok-relative end */
     ldr     x10, [x23, #LFM3_TOKH_B2T]
-    add     x11, x10, #1024
+    adds    x11, x10, #1024
+    b.cs    .lmi_bad
     cmp     x11, x28
     b.hi    .lmi_bad
     ldr     x10, [x23, #LFM3_TOKH_OFFSETS]
@@ -286,7 +290,8 @@ lfm3_model_init:
     cmp     x11, x28
     b.hi    .lmi_bad
     ldr     x10, [x23, #LFM3_TOKH_CLS]
-    add     x11, x10, #32768
+    adds    x11, x10, #32768
+    b.cs    .lmi_bad
     cmp     x11, x28
     b.hi    .lmi_bad
     add     x10, x23, x10
