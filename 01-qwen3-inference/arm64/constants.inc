@@ -89,8 +89,8 @@
 .equ TOK_B2T_BYTES,       1024        /* uint32 byte_to_tok[256] */
 .equ TOK_HT_BYTES,        8388608     /* (0x7FFFF+1) * 16 */
 .equ HDR_OFF_LM_HEAD,     112
-.equ MAX_PROMPT_TOKENS,     8192
-.equ MAX_GEN_TOKENS,        8192
+.equ MAX_PROMPT_TOKENS,     65536
+.equ MAX_GEN_TOKENS,        65536
 
 .equ CTX_MMAP_BASE,         0
 .equ CTX_MMAP_SIZE,         8
