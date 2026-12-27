@@ -123,6 +123,10 @@ def mutate_prefix_bytes(prefix):
             b = bytearray(prefix)
             struct.pack_into('<Q', b, tok + field, 0xFFFFFFFFFFFF)
             bad.append((f'tokbad_{field}', b))
+        for field, name in [(0,'b2t'),(8,'offsets'),(16,'bytes'),(24,'ht'),(32,'cls'),(40,'vt')]:
+            b = bytearray(prefix)
+            struct.pack_into('<Q', b, tok + field, 0)
+            bad.append((f'tokzero_{name}', b))
     return bad, soft
 
 def read_layer_cases():
