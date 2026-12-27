@@ -1,4 +1,6 @@
-# LFM3 arm64 (Linux userspace)
+# LFM3 arm64 (Linux userspace) — DEPRECATED
+
+> **Deprecated.** LFM3 is no longer wired into omp and is not the supported local model path. Use Qwen3.5 via `scripts/openai_compat_shim.py` (see top-level `../README_LFM3.md`). This file is kept as historical reference.
 
 Pure-asm AArch64 Linux variant of `llm.asm` for LFM3 (tested: `LiquidAI/LFM3-1.7B-QAD-Q4_0.gguf` on Raspberry Pi 500, Cortex-A76).
 
@@ -55,21 +57,6 @@ Notes:
 - Build flags: `DOTPROD=1` for sdot kernels, `THREADS=1` enables `-t N`, `PREFILL=1` enables batched prefill, `TEXT=1` enables `-p`.
 - Performance/RPi5: `-t 2`..`-t 4` uses worker threads for Q4 projections/lm_head; `-t 4` is fastest but can saturate all cores. For a responsive Pi, prefer `nice -n 10 ... -t 2` (or `-t 3`).
 
-## Local omp delegate (runtime smoke/debug)
+## Local omp delegate (deprecated)
 
-For testing the local runtime during real work (not a trustworthy coding subagent):
-
-```sh
-# one-shot local delegate (responsive defaults: nice -n 10, -t 2, temp 0, no-think)
-scripts/ask_lfm3.sh -n 64 --metrics "Summarize: <small text>"
-
-# real code snippet -> prompt
-sed -n '406,430p' 01-qwen3-inference/arm64/q4.S | \
-  scripts/ask_lfm3.sh --stdin -n 80 --metrics --system "You are a terse coding assistant. Answer from the code only." \
-  --prompt "In 2 bullets, what does this function do?"
-
-# resident interactive REPL (model stays loaded)
-scripts/ask_lfm3.sh --chat
-```
-
-OMP project wiring: `.mcp.json` exposes MCP tool `ask_lfm3` (`lfm3-local`) for this repo. The wrapper is the stable interface; the 1.7B model is useful for runtime/debug smoke, not reliable agentic delegation.
+LFM3 omp wiring and delegate scripts (`.mcp.json`, `scripts/ask_lfm3.sh`, `scripts/lfm3_mcp_server.py`, `scripts/test_lfm3_delegate.py`) were removed. Use `scripts/openai_compat_shim.py` for local Qwen3.5 inference.

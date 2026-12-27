@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "lfm3-local": {
-      "command": "python3",
-      "args": ["scripts/lfm3_mcp_server.py"]
-    }
-  }
-}
