@@ -175,7 +175,6 @@ lfm3_model_init:
     b.hi    2f
     mov     x9, x22
 2:
-3:  add     x9, x9, #1              /* room for last token slot */
     str     x9, [x19, #CTX_MAX_SEQ]
     ldr     w9, [x20, #LFM3_HDR_EOS_1]
     str     x9, [x19, #CTX_EOS_1]
