@@ -87,11 +87,11 @@ lfm3_model_init:
     ldr     w10, [x20, #LFM3_HDR_EOS_2]
     cmp     w10, w11
     b.hs    .lmi_bad
-    /* ht_mask: nonzero power-of-two-minus-one */
+    /* ht_mask must match fixed merge-table size (2^19 slots) */
     ldr     w10, [x20, #LFM3_HDR_HT_MASK]
-    cbz     w10, .lmi_bad
-    add     w11, w10, #1
-    tst     w10, w11
+    mov     w11, #0xFFFF
+    movk    w11, #0x7, lsl #16       /* 0x0007FFFF */
+    cmp     w10, w11
     b.ne    .lmi_bad
     /* rms_eps: positive finite */
     ldr     w10, [x20, #LFM3_HDR_RMS_EPS]
@@ -569,7 +569,8 @@ lfm3_model_init:
     /* layer meta */
     mov     x27, #LFM3_LM_SIZE
     mul     x27, x27, x13
-    add     x26, x26, x27
+    adds    x26, x26, x27
+    b.cs    .lmi_bad
     /* alignment slack */
     add     x26, x26, #4096
     /* Q8 scratch for matmul_q4_0 input (hidden_dim + hidden_dim/8) */
@@ -577,19 +578,23 @@ lfm3_model_init:
     /* 2nd token buffers for 2-tok prefill: x,xb,q,att_out (4*dim*4) + gate,up (2*hidden*4) + k1,v1 (2*kv_dim*4) + xq (65536) */
     ldr     x27, [x19, #CTX_DIM]
     lsl     x27, x27, #4            /* 4*dim*4 */
-    add     x26, x26, x27
+    adds    x26, x26, x27
+    b.cs    .lmi_bad
     ldr     x27, [x19, #CTX_HIDDEN_DIM]
     lsl     x27, x27, #3            /* 2*hidden*4 */
-    add     x26, x26, x27
+    adds    x26, x26, x27
+    b.cs    .lmi_bad
     ldr     x27, [x19, #CTX_N_KV_HEADS]
     ldr     x28, [x19, #CTX_HEAD_DIM]
     mul     x27, x27, x28
     lsl     x27, x27, #3            /* 2*kv_dim*4 */
-    add     x26, x26, x27
+    adds    x26, x26, x27
+    b.cs    .lmi_bad
     ldr     x27, [x19, #CTX_DIM]
     add     x27, x27, x27, lsl #1
     lsl     x27, x27, #2            /* 3*dim*4 conv1 */
-    add     x26, x26, x27
+    adds    x26, x26, x27
+    b.cs    .lmi_bad
     add     x26, x26, #65536
     /* Four independent X, XB, output, gate, up and quantization buffers. */
     ldr     x27, [x19, #CTX_DIM]
@@ -611,7 +616,8 @@ lfm3_model_init:
     ldr     x28, [x19, #CTX_N_HEADS]
     cmp     x27, x28
     csel    x28, x27, x28, hs
-    add     x27, x27, x28
+    adds    x27, x27, x28
+    b.cs    .lmi_bad
     adds    x26, x26, x27, lsl #4
     b.cs    .lmi_bad
     add     x26, x26, #63

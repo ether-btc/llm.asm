@@ -81,6 +81,8 @@ def mutate_header_fields():
     add('bad_ht_mask_0', 56, '<I', 0)
     add('bad_ht_mask_not_mask', 56, '<I', 524286)
     add('bad_ht_mask_pow2', 56, '<I', 524288)
+    add('bad_ht_mask_small', 56, '<I', 0x1FF)
+    add('bad_ht_mask_large', 56, '<I', 0xFFFFF)
     add('bad_lm_head_nonzero', 112, '<Q', 128)
     add('bad_dim_not_256', 8, '<I', 2047)
     add('bad_hidden_not_32', 12, '<I', 7681)
