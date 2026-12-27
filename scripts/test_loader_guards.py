@@ -56,6 +56,7 @@ def mutate_header_fields():
     add('bad_kv_gt_heads', 24, '<I', 99)
     add('bad_headdim0', 28, '<I', 0)
     add('bad_headdim_odd', 28, '<I', 65)
+    add('bad_headdim_64', 28, '<I', 64)
     add('bad_vocab0', 32, '<I', 0)
     add('bad_maxseq0', 36, '<I', 0)
     for name, off in [('tok',0x40),('embed',0x48),('layers',0x50),('norm',0x58),('rot',0x60)]:

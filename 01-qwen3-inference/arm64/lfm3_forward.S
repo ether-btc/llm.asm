@@ -67,8 +67,7 @@ lfm3_model_init:
     msub    w12, w12, w10, w11
     cbnz    w12, .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_HEAD_DIM]
-    cbz     w10, .lmi_bad
-    tst     w10, #1
+    cmp     w10, #128
     b.ne    .lmi_bad
     /* n_heads * head_dim must equal dim */
     ldr     w11, [x20, #LFM3_HDR_N_HEADS]
