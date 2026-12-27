@@ -188,7 +188,7 @@ def _messages_to_prompt(messages: Any, tools: Any = None, *, compact_tools: bool
     if max_parts > 0 and len(parts) > max_parts:
         parts = parts[-max_parts:]
     # cap individual parts (tool results / long messages can be huge)
-    max_part_chars = 3000 if compact_tools else 8000
+    max_part_chars = 1500 if compact_tools else 8000
     trimmed = []
     for p in parts:
         if len(p) > max_part_chars:
@@ -343,8 +343,18 @@ def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
     if len(prompt) + len(system) > prompt_budget:
         # absolute last resort: drop all but last message, minimal system
         prompt, system = _build_prompt(compact=True, system_max_chars=0, max_parts=1)
-        if len(system) > 1500:
-            system = system[:1500] + "\n...[trimmed]..."
+        # preserve tool schema / MUST-call instruction (appended at end) when trimming
+        protected = ""
+        for marker in ("\nTool use:\n", "\nYou MUST call"):
+            idx = system.find(marker)
+            if idx != -1:
+                protected = system[idx:]
+                system = system[:idx]
+                break
+        if len(system) + len(protected) > 1500:
+            room = max(0, 1500 - len(protected))
+            system = ("[system trimmed]...\n" + system[-room:]) if room > 0 else "[system trimmed]\n"
+        system = system + protected
         if len(prompt) > 2500:
             prompt = prompt[-2500:]
     if DEBUG:
