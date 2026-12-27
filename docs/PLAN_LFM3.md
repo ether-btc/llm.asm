@@ -265,6 +265,10 @@ cd /mnt/usb32/omp-work && git clone --depth 1 https://github.com/alesha-pro/llm.
 - 256 tokens: 2tok 26812 ms, 4tok 22051 ms, 21.6% faster, output matched (crosses sliding-window boundary).
 - Bounded measurement only; no long soak.
 
+## 2026-12-27 loader hardening
+- Rejected untied `lm_head`, required 64-aligned in-range required section offsets and exact `file_size`, validated `rms_eps`/`rope_theta` positive finite and `flags==79`, validated `max_seq<=1M`/eos ids in vocab/`ht_mask` power-of-two-minus-one, required `dim%256==0` and `hidden%32==0`.
+- mcode review (working when not wrapped with short timeout) found embed span undercheck: loader used blocked Q6_K row bytes `(dim/256)*210` (1680 for dim=2048) but runtime/file use linear row `dim+dim/16+dim/128` (2192). Fixed; new span end matches `off_layers` exactly. smokes/guard/parity remained green after each fix.
+
 ## 2026-12-26 4tok boundary parity
 - Compared 2tok (`c130375`) vs 4tok (`3be305b`/`a772f41` tree) generated tokens on deterministic `--tokens` prompts, `-n 8`: lengths 1,4,5,7,8,31,32,33,64,255,256,257,258,260,264 and a random 260-token prompt. All matched.
 - Covers sliding-window boundary crossing (256) end-to-end. Does not inspect internal buffers.
