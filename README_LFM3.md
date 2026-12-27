@@ -53,3 +53,4 @@ Notes:
 - Chat exits cleanly near the 65536-token prompt buffer limit (model context may be lower).
 - `--raw` prints raw prompt completion (no chat wrapper).
 - Build flags: `DOTPROD=1` for sdot kernels, `THREADS=1` enables `-t N`, `PREFILL=1` enables batched prefill, `TEXT=1` enables `-p`.
+- Performance/RPi5: `-t 2`..`-t 4` uses worker threads for Q4 projections/lm_head; `-t 4` is fastest but can saturate all cores. For a responsive Pi, prefer `nice -n 10 ... -t 2` (or `-t 3`).
