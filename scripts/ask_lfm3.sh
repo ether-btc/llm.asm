@@ -61,7 +61,12 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$MODE" = "stdin" ]; then
-	PROMPT="$(cat)"
+	STDIN_PROMPT="$(cat)"
+	if [ -n "$PROMPT" ]; then
+		PROMPT="${PROMPT}"$'\n\n'"${STDIN_PROMPT}"
+	else
+		PROMPT="$STDIN_PROMPT"
+	fi
 fi
 
 if [ "$MODE" != "chat" ] && [ -z "$PROMPT" ]; then
