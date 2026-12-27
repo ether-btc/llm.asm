@@ -68,6 +68,9 @@ chat-smoke: $(ARM_BUILD)/asm-llm
 	cd ../.. && python3 scripts/test_lfm3_chat.py $(RUNNER) 01-qwen3-inference/arm64/$<
 
 check: smoke guard-smoke parity-smoke chat-smoke
+ifeq ($(THREADS),1)
+check: test-threads
+endif
 
 ifeq ($(THREADS),1)
 .PHONY: test-threads
