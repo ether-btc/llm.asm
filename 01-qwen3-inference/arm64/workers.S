@@ -144,10 +144,10 @@ __wrap_matmul_q8_0_range:
     mov     x4, x10
     mov     w10, #1
 .Lexchange:
-    ldaxr   w11, [x19]
-    stlxr   w12, w10, [x19]
-    cbnz    w12, .Lexchange
-    cmp     w11, #2
+    ldaxr   w13, [x19]
+    stlxr   w14, w10, [x19]
+    cbnz    w14, .Lexchange
+    cmp     w13, #2
     b.ne    .Lnext
     mov     x0, x19
     mov     x1, #FUTEX_WAKE_PRIVATE
@@ -209,10 +209,10 @@ __wrap_matmul_q4_0_range:
     mov     x4, x10
     mov     w10, #1
 .Lq4_exchange:
-    ldaxr   w11, [x19]
-    stlxr   w12, w10, [x19]
-    cbnz    w12, .Lq4_exchange
-    cmp     w11, #2
+    ldaxr   w13, [x19]
+    stlxr   w14, w10, [x19]
+    cbnz    w14, .Lq4_exchange
+    cmp     w13, #2
     b.ne    .Lq4_next
     mov     x0, x19
     mov     x1, #FUTEX_WAKE_PRIVATE
