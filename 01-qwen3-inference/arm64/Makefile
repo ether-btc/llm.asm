@@ -13,7 +13,7 @@ ifeq ($(THREADS),1)
 ARM_BUILD := $(ARM_BUILD)/threads
 ARM_ASFLAGS += --defsym THREADS=1
 OBJECTS += workers
-THREAD_LDFLAGS := --wrap=matmul_q8_0_range --wrap=matmul_q4_0_range
+THREAD_LDFLAGS := --wrap=matmul_q8_0_range --wrap=matmul_q4_0_range --wrap=matmul_q4_0_2tok_range --wrap=matmul_q4_0_4tok_range
 endif
 
 .PHONY: all test smoke guard-smoke parity-smoke chat-smoke check

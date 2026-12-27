@@ -151,7 +151,26 @@ matmul_q4_0:
  * Two outputs per weight row (reads weights once).
  * Clobbers x0-x17, v0-v7, v16-v24, v30-v31, NZCV.
  */
-    .global matmul_q4_0_2tok
+    .global matmul_q4_0_2tok, matmul_q4_0_2tok_range
+/* matmul_q4_0_2tok_range(W, qx0, qx1, out0, out1, K, first, end)
+ * x0=W x1=qx0 x2=qx1 x3=out0 x4=out1 x5=K x6=first x7=end */
+matmul_q4_0_2tok_range:
+    cmp     x6, x7
+    b.hs    .L2r_done
+    lsr     x9, x5, #1
+    add     x9, x9, x5, lsr #4      /* row stride */
+    madd    x0, x6, x9, x0
+    add     x3, x3, x6, lsl #2
+    add     x4, x4, x6, lsl #2
+    sub     x9, x7, x6               /* rows */
+    mov     x10, x5                  /* K */
+    mov     x5, x9                   /* nrows */
+    mov     x6, x10                  /* K */
+    mov     x7, xzr                  /* fp16_scales unused */
+    b       matmul_q4_0_2tok
+.L2r_done:
+    ret
+
 matmul_q4_0_2tok:
     cbz     x5, .L2_done
     stp     x19, x20, [sp, #-16]!
@@ -384,7 +403,44 @@ matmul_q4_0_2tok:
     str     \scalar, [\ptr], #4
     .endm
 
-    .global matmul_q4_0_4tok
+    .global matmul_q4_0_4tok, matmul_q4_0_4tok_range
+/* matmul_q4_0_4tok_range(W, ctx, K, first, end)
+ * ctx: {qx0,qx1,qx2,qx3,out0,out1,out2,out3} */
+matmul_q4_0_4tok_range:
+    cmp     x3, x4
+    b.hs    .L4r_done
+    stp     x29, x30, [sp, #-48]!
+    mov     x29, sp
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    mov     x19, x1
+    mov     x20, x2
+    mov     x21, x3
+    mov     x22, x4
+    lsr     x12, x20, #1
+    add     x12, x12, x20, lsr #4
+    madd    x0, x21, x12, x0
+    ldp     x1, x2, [x19]
+    ldp     x3, x4, [x19, #16]
+    ldp     x5, x6, [x19, #32]
+    ldp     x7, x12, [x19, #48]
+    add     x5, x5, x21, lsl #2
+    add     x6, x6, x21, lsl #2
+    add     x7, x7, x21, lsl #2
+    add     x12, x12, x21, lsl #2
+    sub     x10, x22, x21
+    sub     sp, sp, #32
+    stp     x10, x20, [sp]
+    str     xzr, [sp, #16]
+    str     x12, [sp, #24]
+    bl      matmul_q4_0_4tok
+    add     sp, sp, #32
+    ldp     x19, x20, [sp, #16]
+    ldp     x21, x22, [sp, #32]
+    ldp     x29, x30, [sp], #48
+.L4r_done:
+    ret
+
 matmul_q4_0_4tok:
     ldr     x9, [sp]
     cbz     x9, .L4_done

@@ -1113,19 +1113,22 @@ lfm3_q4_matmul_4:
     add     x25, x25, #1
     cmp     x25, #4
     b.lo    .l4_quantize
-    sub     sp, sp, #32
-    stp     x22, x23, [sp]
-    mov     x9, #1
-    str     x9, [sp, #16]
-    ldr     x9, [x21, #24]
-    str     x9, [sp, #24]
-    mov     x0, x19
-    ldp     x1, x2, [x24]
-    ldp     x3, x4, [x24, #16]
-    ldp     x5, x6, [x21]
-    ldr     x7, [x21, #16]
-    bl      matmul_q4_0_4tok
-    add     sp, sp, #32
+    sub     sp, sp, #64
+    ldp     x0, x1, [x24]
+    stp     x0, x1, [sp]
+    ldp     x0, x1, [x24, #16]
+    stp     x0, x1, [sp, #16]
+    ldp     x0, x1, [x21]
+    stp     x0, x1, [sp, #32]
+    ldp     x0, x1, [x21, #16]
+    stp     x0, x1, [sp, #48]
+    mov     x0, x19                  /* W */
+    mov     x1, sp                   /* ctx */
+    mov     x2, x23                  /* K */
+    mov     x3, #0                   /* first */
+    mov     x4, x22                  /* end = rows */
+    bl      matmul_q4_0_4tok_range
+    add     sp, sp, #64
     ldp     x25, x26, [sp, #64]
     ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]
@@ -1169,12 +1172,12 @@ lfm3_q4_matmul_2:
     adrp    x2, lfm3_buf_xq1
     add     x2, x2, :lo12:lfm3_buf_xq1
     ldr     x2, [x2]
-    mov     x3, x22
-    mov     x4, x23
-    mov     x5, x24
-    mov     x6, x25
-    mov     x7, #1                  /* fp16_scales */
-    bl      matmul_q4_0_2tok
+    mov     x3, x22                  /* out0 */
+    mov     x4, x23                  /* out1 */
+    mov     x5, x25                  /* K */
+    mov     x6, #0                   /* first */
+    mov     x7, x24                  /* end = nrows */
+    bl      matmul_q4_0_2tok_range
     ldp     x25, x26, [sp, #64]
     ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]

@@ -23,7 +23,7 @@ worker_slots:
 slots:  .skip SLOT * (MAX_THREADS - 1)
 
     .text
-    .global start_workers, __wrap_matmul_q8_0_range, __wrap_matmul_q4_0_range
+    .global start_workers, __wrap_matmul_q8_0_range, __wrap_matmul_q4_0_range, __wrap_matmul_q4_0_2tok_range, __wrap_matmul_q4_0_4tok_range
 
 /* x0 = total threads, 0 for default. Returns 0 or a negative syscall error.
  * Clobbers x0-x12. Failure is fatal to the request, including partial startup.
@@ -244,4 +244,151 @@ __wrap_matmul_q4_0_range:
     cmp     x19, x9
     b.ne    .Lq4_join
     ldp     x19, x30, [sp], #48
+    ret
+
+/* 2tok range. Args x0-x7 = W,qx0,qx1,out0,out1,K,first,end. */
+__wrap_matmul_q4_0_2tok_range:
+    adr     x9, count
+    ldr     x9, [x9]
+    cbz     x9, __real_matmul_q4_0_2tok_range
+    cmp     x7, x6
+    b.ls    __real_matmul_q4_0_2tok_range
+    sub     x10, x7, x6
+    add     x11, x9, #1
+    udiv    x10, x10, x11
+    cmp     x10, #32
+    b.lo    __real_matmul_q4_0_2tok_range
+    stp     x19, x30, [sp, #-80]!
+    stp     x0, x1, [sp, #16]
+    stp     x2, x3, [sp, #32]
+    stp     x4, x5, [sp, #48]
+    stp     x6, x7, [sp, #64]
+    adr     x19, slots
+    adr     x11, __real_matmul_q4_0_2tok_range
+    mov     x12, x6
+.Lq42_publish:
+    add     x13, x12, x10
+    ldr     x7, [sp, #72]
+    cmp     x13, x7
+    csel    x13, x13, x7, lo
+    ldp     x0, x1, [sp, #16]
+    ldp     x2, x3, [sp, #32]
+    ldp     x4, x5, [sp, #48]
+    stp     x0, x1, [x19, #8]
+    stp     x2, x3, [x19, #24]
+    stp     x4, x5, [x19, #40]
+    stp     x12, x13, [x19, #56]
+    str     x11, [x19, #72]
+    mov     x12, x13
+    mov     w13, #1
+.Lq42_exchange:
+    ldaxr   w14, [x19]
+    stlxr   w15, w13, [x19]
+    cbnz    w15, .Lq42_exchange
+    cmp     w14, #2
+    b.ne    .Lq42_next
+    mov     x0, x19
+    mov     x1, #FUTEX_WAKE_PRIVATE
+    mov     x2, #1
+    mov     x8, #SYS_futex
+    svc     #0
+.Lq42_next:
+    add     x19, x19, #SLOT
+    subs    x9, x9, #1
+    b.ne    .Lq42_publish
+    ldp     x0, x1, [sp, #16]
+    ldp     x2, x3, [sp, #32]
+    ldp     x4, x5, [sp, #48]
+    ldr     x7, [sp, #72]
+    mov     x6, x12
+    bl      __real_matmul_q4_0_2tok_range
+    adr     x9, slots
+.Lq42_join:
+    sub     x19, x19, #SLOT
+    mov     w10, #4096
+.Lq42_poll:
+    ldar    w11, [x19]
+    cmp     w11, #1
+    b.ne    .Lq42_complete
+    subs    w10, w10, #1
+    b.ne    .Lq42_poll
+    mov     x8, #SYS_sched_yield
+    svc     #0
+    mov     w10, #4096
+    b       .Lq42_poll
+.Lq42_complete:
+    cmp     x19, x9
+    b.ne    .Lq42_join
+    ldp     x19, x30, [sp], #80
+    ret
+
+/* 4tok range. Args x0-x4 = W,ctx,K,first,end. */
+__wrap_matmul_q4_0_4tok_range:
+    adr     x7, count
+    ldr     x7, [x7]
+    cbz     x7, __real_matmul_q4_0_4tok_range
+    cmp     x4, x3
+    b.ls    __real_matmul_q4_0_4tok_range
+    sub     x9, x4, x3
+    add     x10, x7, #1
+    udiv    x9, x9, x10
+    cmp     x9, #32
+    b.lo    __real_matmul_q4_0_4tok_range
+    stp     x19, x30, [sp, #-64]!
+    stp     x0, x1, [sp, #16]
+    stp     x2, x3, [sp, #32]
+    str     x4, [sp, #48]
+    adr     x19, slots
+    adr     x11, __real_matmul_q4_0_4tok_range
+.Lq44_publish:
+    add     x10, x3, x9
+    ldr     x4, [sp, #48]
+    cmp     x10, x4
+    csel    x10, x10, x4, lo
+    ldp     x0, x1, [sp, #16]
+    ldr     x2, [sp, #32]
+    stp     x0, x1, [x19, #8]
+    stp     x2, x3, [x19, #24]
+    stp     x10, xzr, [x19, #40]
+    stp     xzr, xzr, [x19, #56]
+    str     x11, [x19, #72]
+    mov     x3, x10
+    mov     w10, #1
+.Lq44_exchange:
+    ldaxr   w12, [x19]
+    stlxr   w13, w10, [x19]
+    cbnz    w13, .Lq44_exchange
+    cmp     w12, #2
+    b.ne    .Lq44_next
+    mov     x0, x19
+    mov     x1, #FUTEX_WAKE_PRIVATE
+    mov     x2, #1
+    mov     x8, #SYS_futex
+    svc     #0
+.Lq44_next:
+    add     x19, x19, #SLOT
+    subs    x7, x7, #1
+    b.ne    .Lq44_publish
+    ldp     x0, x1, [sp, #16]
+    ldr     x2, [sp, #32]
+    ldr     x4, [sp, #48]
+    bl      __real_matmul_q4_0_4tok_range
+    adr     x9, slots
+.Lq44_join:
+    sub     x19, x19, #SLOT
+    mov     w10, #4096
+.Lq44_poll:
+    ldar    w11, [x19]
+    cmp     w11, #1
+    b.ne    .Lq44_complete
+    subs    w10, w10, #1
+    b.ne    .Lq44_poll
+    mov     x8, #SYS_sched_yield
+    svc     #0
+    mov     w10, #4096
+    b       .Lq44_poll
+.Lq44_complete:
+    cmp     x19, x9
+    b.ne    .Lq44_join
+    ldp     x19, x30, [sp], #64
     ret
