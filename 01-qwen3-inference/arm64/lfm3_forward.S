@@ -46,6 +46,12 @@ lfm3_model_init:
     cbz     w10, .lmi_bad
     tst     w10, #31
     b.ne    .lmi_bad
+    /* dim/hidden must fit fixed 64KB Q8 scratch (K + K/8 bytes) */
+    mov     w11, #0xE380          /* 58240 */
+    cmp     w9, w11
+    b.hi    .lmi_bad
+    cmp     w10, w11
+    b.hi    .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_N_LAYERS]
     cbz     w10, .lmi_bad
     cmp     w10, #256

@@ -86,6 +86,8 @@ def mutate_header_fields():
     add('bad_lm_head_nonzero', 112, '<Q', 128)
     add('bad_dim_not_256', 8, '<I', 2047)
     add('bad_hidden_not_32', 12, '<I', 7681)
+    add('bad_dim_q8scratch', 8, '<I', 58368)   # > 58240 (64KB Q8 scratch)
+    add('bad_hidden_q8scratch', 12, '<I', 58368)
     add('bad_heads_not_divisible', 20, '<I', 6)  # 6%4!=0
     add('bad_kv_heads_5', 24, '<I', 5)             # 16%5!=0
     add('bad_head_dim_mismatch', 28, '<I', 2)      # 16*2 != 2048
