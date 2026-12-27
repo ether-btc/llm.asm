@@ -61,6 +61,26 @@ lfm3_model_init:
     cbz     w10, .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_MAX_SEQ]
     cbz     w10, .lmi_bad
+    /* rms_eps: positive finite */
+    ldr     w10, [x20, #LFM3_HDR_RMS_EPS]
+    cbz     w10, .lmi_bad
+    tbnz    w10, #31, .lmi_bad
+    mov     w12, #0x7F800000
+    and     w11, w10, w12
+    cmp     w11, w12
+    b.eq    .lmi_bad
+    /* rope_theta: positive finite */
+    ldr     w10, [x20, #LFM3_HDR_ROPE_THETA]
+    cbz     w10, .lmi_bad
+    tbnz    w10, #31, .lmi_bad
+    and     w11, w10, w12
+    cmp     w11, w12
+    b.eq    .lmi_bad
+    /* flags: exact supported v7 set */
+    ldr     w10, [x20, #LFM3_HDR_FLAGS]
+    mov     w11, #79
+    cmp     w10, w11
+    b.ne    .lmi_bad
     ldr     x10, [x20, #LFM3_HDR_OFF_EMBED]
     cmp     x10, #128
     b.lo    .lmi_bad
