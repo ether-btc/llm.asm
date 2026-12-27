@@ -40,8 +40,12 @@ lfm3_model_init:
     /* basic dim/offset sanity */
     ldr     w9, [x20, #LFM3_HDR_DIM]
     cbz     w9, .lmi_bad
+    tst     w9, #255
+    b.ne    .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_HIDDEN_DIM]
     cbz     w10, .lmi_bad
+    tst     w10, #31
+    b.ne    .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_N_LAYERS]
     cbz     w10, .lmi_bad
     cmp     w10, #256
