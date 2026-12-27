@@ -38,4 +38,15 @@
 .equ Q35_CTX_BUF_TMP,       656 /* ptr */
 .equ Q35_CTX_WORK_A,        664 /* ptr q8 scratch */
 .equ Q35_CTX_WORK_B,        672 /* ptr q8 scratch */
+.equ Q35_CTX_BUF_MIXED,     680 /* ptr delta qkv mixed [conv_channels] */
+.equ Q35_CTX_BUF_Z,         688 /* ptr delta z [n_lv*lv_dim] */
+.equ Q35_CTX_BUF_A,         696 /* ptr delta a [n_lv] */
+.equ Q35_CTX_BUF_B,         704 /* ptr delta b [n_lv] */
+.equ Q35_CTX_BUF_COS,       712 /* ptr rope cos [rot_dim/2] */
+.equ Q35_CTX_BUF_SIN,       720 /* ptr rope sin [rot_dim/2] */
+.equ Q35_CTX_BUF_INV_FREQ,  728 /* ptr rope inv_freq [rot_dim/2] */
+.equ Q35_CTX_Q_DIM,         736 /* u32 */
+.equ Q35_CTX_KV_DIM,        740 /* u32 */
+.equ Q35_CTX_CONV_CH,       744 /* u32 conv_channels */
+.equ Q35_CTX_Z_DIM,         748 /* u32 */
 .equ Q35_CTX_SIZE,          1024
