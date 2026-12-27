@@ -414,10 +414,14 @@ lfm3_model_init:
     lsr     x28, x9, #62
     cbnz    x28, .lmi_bad
     lsl     x27, x9, #2              /* dim*4 */
-    add     x5, x5, x27               /* norm0 */
-    add     x5, x5, x27               /* norm1 */
-    add     x5, x5, x27               /* norm2 */
-    add     x5, x5, x27               /* norm3 */
+    adds    x5, x5, x27               /* norm0 */
+    b.cs    .lmi_bad
+    adds    x5, x5, x27               /* norm1 */
+    b.cs    .lmi_bad
+    adds    x5, x5, x27               /* norm2 */
+    b.cs    .lmi_bad
+    adds    x5, x5, x27               /* norm3 */
+    b.cs    .lmi_bad
     ldr     x28, [x19, #CTX_MMAP_BASE]
     ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
     add     x28, x28, x3
@@ -429,15 +433,18 @@ lfm3_model_init:
     lsr     x28, x24, #62
     cbnz    x28, .lmi_bad
     lsl     x27, x24, #2             /* head_dim*4 */
-    add     x5, x5, x27
-    add     x5, x5, x27
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
     add     x5, x5, #63
     and     x5, x5, #-64
     /* q proj [dim,dim] */
     umulh   x28, x9, x17
     cbnz    x28, .lmi_bad
     mul     x27, x9, x17
-    add     x5, x5, x27
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
     /* k proj [kv_dim,dim] */
     umulh   x28, x15, x24
     cbnz    x28, .lmi_bad
@@ -445,7 +452,8 @@ lfm3_model_init:
     umulh   x28, x27, x17
     cbnz    x28, .lmi_bad
     mul     x27, x27, x17
-    add     x5, x5, x27
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
     /* v proj [kv_dim,dim] */
     umulh   x28, x15, x24
     cbnz    x28, .lmi_bad
@@ -453,12 +461,14 @@ lfm3_model_init:
     umulh   x28, x27, x17
     cbnz    x28, .lmi_bad
     mul     x27, x27, x17
-    add     x5, x5, x27
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
     /* gate proj [n_heads,dim] */
     umulh   x28, x14, x17
     cbnz    x28, .lmi_bad
     mul     x27, x14, x17
-    add     x5, x5, x27
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
     ldr     x28, [x19, #CTX_MMAP_BASE]
     ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
     add     x28, x28, x3
@@ -475,7 +485,8 @@ lfm3_model_init:
     umulh   x28, x9, x17
     cbnz    x28, .lmi_bad
     mul     x27, x9, x17
-    add     x5, x5, x27
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
     /* kv size */
     mov     x27, x12                 /* cap = max_seq */
     cmp     w8, #KIND_NEAR
@@ -501,7 +512,8 @@ lfm3_model_init:
     umulh   x28, x27, x17
     cbnz    x28, .lmi_bad
     mul     x27, x27, x17
-    add     x5, x5, x27
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
     add     x5, x5, #63
     and     x5, x5, #-64
     /* taps [TAPS,dim] f32 */
@@ -512,14 +524,16 @@ lfm3_model_init:
     lsr     x28, x27, #62
     cbnz    x28, .lmi_bad
     lsl     x27, x27, #2
-    add     x5, x5, x27
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
     add     x5, x5, #63
     and     x5, x5, #-64
     /* out_proj [dim,dim] */
     umulh   x28, x9, x17
     cbnz    x28, .lmi_bad
     mul     x27, x9, x17
-    add     x5, x5, x27
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
     ldr     x28, [x19, #CTX_MMAP_BASE]
     ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
     add     x28, x28, x3
@@ -543,9 +557,11 @@ lfm3_model_init:
     umulh   x28, x10, x17
     cbnz    x28, .lmi_bad
     mul     x27, x10, x17
-    add     x5, x5, x27
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
     /* ffn_up [hidden,dim] */
-    add     x5, x5, x27
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
     add     x5, x5, #63
     and     x5, x5, #-64
     ldr     x28, [x19, #CTX_MMAP_BASE]
@@ -557,7 +573,8 @@ lfm3_model_init:
     umulh   x28, x9, x21
     cbnz    x28, .lmi_bad
     mul     x27, x9, x21
-    add     x5, x5, x27
+    adds    x5, x5, x27
+    b.cs    .lmi_bad
     ldr     x28, [x19, #CTX_MMAP_BASE]
     ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
     add     x28, x28, x3
