@@ -21,6 +21,10 @@ CASES = [
           ('35808,20,358,998,1171,310,1341', '836,278,9999,20928,296,278,2352,302'),
           ('35808,20,358,998,1171,310,1341,836', '278,9999,20928,296,278,2352,302,6572'),
       ]],
+    # Exercises sliding-window wrap (pos >= 256, cap 257 for NEAR layers).
+    dict(name='sliding_window_260',
+         args=['--tokens', ','.join(['20'] * 260), '--print-tokens', '-n', '4'],
+         expect='GEN_TOKENS:20,37,20,37'),
     dict(name='hello_prompt', args=['-p', 'Hello', '-n', '8', '--temp', '0'],
          contains='Hello'),
     dict(name='math_prompt', args=['-p', 'What is 2+2?', '-n', '8', '--temp', '0'],

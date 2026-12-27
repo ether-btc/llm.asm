@@ -64,7 +64,7 @@ guard-smoke: $(ARM_BUILD)/asm-llm
 parity-smoke: $(ARM_BUILD)/asm-llm
 	cd ../.. && python3 scripts/test_lfm3_parity.py
 
-check: smoke guard-smoke
+check: smoke guard-smoke parity-smoke
 
 ifeq ($(THREADS),1)
 .PHONY: test-threads
