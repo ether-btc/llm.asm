@@ -1214,7 +1214,7 @@ threads_opt: .asciz "-t"
 worker_error: .asciz "error: cannot create worker thread\n"
     .endif
     .ifdef TEXT
-usage:      .asciz "usage: asm-llm -m MODEL (-p TEXT [--raw] | --tokens ID[,ID...] --print-tokens) -n COUNT [--temp N] [--top-k N] [--seed N] [--repeat-penalty N] [--system TEXT] [--think] [--max-think-tokens N]\n"
+usage:      .asciz "usage: asm-llm -m MODEL (-p TEXT [--raw] [--chat] | --tokens ID[,ID...] --print-tokens) -n COUNT [-t N] [--temp N] [--top-k N] [--seed N] [--repeat-penalty N] [--system TEXT] [--think|--no-think] [--max-think-tokens N]\n"
     .else
     .ifdef THREADS
 usage:      .asciz "usage: asm-llm [-t 1..16] -m MODEL --tokens ID[,ID...] -n COUNT --print-tokens\n"

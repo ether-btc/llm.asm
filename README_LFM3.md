@@ -40,7 +40,10 @@ timeout 600 ./01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-ll
 Multi-turn REPL (stdin, line-by-line):
 
 ```sh
-./01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm   -m ../models/lfm3-1.7b-qad-q4_0.max64k.asmbin --chat   --system "You are a helpful assistant. Answer briefly."   -p "Say hi in one word." -n 64 --temp 0
+./01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm \
+  -m ../models/lfm3-1.7b-qad-q4_0.max64k.asmbin --chat \
+  --system "You are a helpful assistant. Answer briefly." \
+  -p "Say hi in one word." -n 64 --temp 0
 ```
 
 Notes:
