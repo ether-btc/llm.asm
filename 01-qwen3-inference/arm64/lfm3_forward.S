@@ -2846,15 +2846,28 @@ lfm3_attn_core:
 
 /* dot_f32_f16(a_f32=x0, b_f16=x1, n=x2) -> s0 */
 dot_f32_f16:
-    fmov    s0, wzr
+    movi    v0.4s, #0
     cbz     x2, .dff_done
-.dff_loop:
+    lsr     x3, x2, #2
+    cbz     x3, .dff_tail
+.dff4:
+    ld1     {v1.4s}, [x0], #16
+    ld1     {v2.4h}, [x1], #8
+    fcvtl   v2.4s, v2.4h
+    fmla    v0.4s, v1.4s, v2.4s
+    subs    x3, x3, #1
+    b.ne    .dff4
+    faddp   v0.4s, v0.4s, v0.4s
+    faddp   s0, v0.2s
+    and     x2, x2, #3
+    cbz     x2, .dff_done
+.dff_tail:
     ldr     s1, [x0], #4
     ldr     h2, [x1], #2
     fcvt    s2, h2
     fmadd   s0, s1, s2, s0
     subs    x2, x2, #1
-    b.ne    .dff_loop
+    b.ne    .dff_tail
 .dff_done:
     ret
 
