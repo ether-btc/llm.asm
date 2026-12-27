@@ -2,7 +2,7 @@
 
 Status: **COMPLETE (Phase 1 LFM3 on Pi 500, pausable/resumable)** (2026-12-27)
 Owner: agent session on this Pi 500
-Last action: LFM3 polish pass (2026-12-27): threaded Q4 projection paths (1tok `83f1092`, 2tok/4tok prefill `806884b`) via `matmul_q4_0_{1,2,4}tok_range` + worker `--wrap` splitters; confirmed lm_head Q6_K already threaded (`lfm3_lm_head_parallel`); fixed pre-existing `THREADS=0` build break (`b4bff34`, guarded unconditional worker refs). `make ... check` green (smoke PASS 7/56, guard-smoke ok 149 reject 21 no-crash, parity-smoke ok 10 cases, chat-smoke ok 3 cases).
+Last action: LFM3 polish pass (2026-12-27): threaded Q4 projection paths (1tok `83f1092`, 2tok/4tok prefill `806884b`) via `matmul_q4_0_{1,2,4}tok_range` + worker `--wrap` splitters; confirmed lm_head Q6_K already threaded (`lfm3_lm_head_parallel`); fixed pre-existing `THREADS=0` build break (`b4bff34`); fixed worker range-wrapper exchange clobber causing `-t>=3` SIGBUS (`0d109b5`, q8/q4-1tok wrappers). `make ... check` green (smoke PASS 7/56, guard-smoke ok 149 reject 21 no-crash, parity-smoke ok 10 cases, chat-smoke ok 3 cases).
 Next action (optional): only if measured need appears — deeper Q4 kernel micro-opts / batched-attention tuning (bandwidth-bound), 64k soak (skipped), broader llama.cpp bench (skipped by constraint). Remaining hardening gap: loader/forward not formally proven for every inner field deref (sectional/end-range checks + 149-case mutator smoke in place). mcode judge unavailable this pass (token plan limit).
 
 ## 0. Goal (exact)
@@ -285,7 +285,8 @@ cd /mnt/usb32/omp-work && git clone --depth 1 https://github.com/alesha-pro/llm.
 - `83f1092`: added `matmul_q4_0_range` and threaded 1-token LFM3 Q4 projection path (`--wrap=matmul_q4_0_range`, worker row split). Smoke/parity green.
 - `806884b`: added `matmul_q4_0_2tok_range` / `matmul_q4_0_4tok_range` + worker wrappers; 2tok/4tok prefill projection calls use range entry points (4tok passes ctx ptr for qx/out arrays). `make ... check` exit 0 (smoke 7/56, guard-smoke 149 reject/21 no-crash, parity-smoke 10 cases, chat-smoke 3 cases); `test_q4_4tok.py` OK.
 - `b4bff34`: lm_head Q6_K path was already threaded (`lfm3_lm_head_parallel` -> `lfm3_lm_head_range`/`dot_q6k_q8k256`); fixed pre-existing `THREADS=0` link failure by guarding unconditional `worker_count/worker_slots` refs with `.ifdef THREADS`. THREADS=0 build OK; THREADS=1 smoke/parity green.
-- mcode judge requested but unavailable (token plan limit). No code changes beyond the commits above.
+- `0d109b5`: fixed q8/q4 1tok worker range-wrapper futex-exchange clobber (x11/x12 reused as CAS temps, corrupting fn ptr on 2nd+ worker publish). Reproduced as SIGBUS at `-t>=3`; fixed + verified `-t 1..4` same tokens and full `make ... check` green.
+- mcode judge unavailable (token plan limit); opencode run surfaced the `-t>=3` SIGBUS reproducer.
 
 ## 2026-12-26 4tok internal-state parity
 - Compared 4tok and 2tok against sequential 1tok reference on the real model (`lfm3-1.7b-qad-q4_0.max64k.asmbin`) via a throwaway C harness linked against the asm objects. Cases: n=1,2,3,4,5,7,8,32,33 at pos 0; n=4 at pos 252,253,254,255; n=8 at pos 252,253. Conv state and KV cache bytes matched exactly in all cases.
