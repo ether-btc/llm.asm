@@ -2558,23 +2558,39 @@ lfm3_kv_store:
     mov     x3, x14
     mov     x4, x12
 .kvs_k:
+    cmp     x17, #4
+    b.lo    .kvs_k_tail
+    ld1     {v0.4s}, [x3], #16
+    fcvtn   v0.4h, v0.4s
+    st1     {v0.4h}, [x4], #8
+    sub     x17, x17, #4
+    b       .kvs_k
+.kvs_k_tail:
     cbz     x17, .kvs_k_done
     ldr     s0, [x3], #4
     fcvt    h0, s0
     str     h0, [x4], #2
     subs    x17, x17, #1
-    b.ne    .kvs_k
+    b.ne    .kvs_k_tail
 .kvs_k_done:
     mov     x17, x6
     mov     x3, x15
     mov     x4, x13
 .kvs_v:
+    cmp     x17, #4
+    b.lo    .kvs_v_tail
+    ld1     {v0.4s}, [x3], #16
+    fcvtn   v0.4h, v0.4s
+    st1     {v0.4h}, [x4], #8
+    sub     x17, x17, #4
+    b       .kvs_v
+.kvs_v_tail:
     cbz     x17, .kvs_v_done
     ldr     s0, [x3], #4
     fcvt    h0, s0
     str     h0, [x4], #2
     subs    x17, x17, #1
-    b.ne    .kvs_v
+    b.ne    .kvs_v_tail
 .kvs_v_done:
     add     x14, x14, x16
     add     x15, x15, x16
@@ -2607,13 +2623,22 @@ lfm3_apply_gate:
     fadd    s0, s0, s1
     fdiv    s0, s1, s0          /* sigmoid */
     mov     x23, x22
+    dup     v0.4s, v0.s[0]
 .ag_mul:
+    cmp     x23, #4
+    b.lo    .ag_mul_tail
+    ld1     {v1.4s}, [x19]
+    fmul    v1.4s, v1.4s, v0.4s
+    st1     {v1.4s}, [x19], #16
+    sub     x23, x23, #4
+    b       .ag_mul
+.ag_mul_tail:
     cbz     x23, .ag_next
     ldr     s1, [x19]
     fmul    s1, s1, s0
     str     s1, [x19], #4
     subs    x23, x23, #1
-    b.ne    .ag_mul
+    b.ne    .ag_mul_tail
 .ag_next:
     subs    x21, x21, #1
     b.ne    .ag_head
@@ -2716,8 +2741,12 @@ lfm3_attn_core:
     str     x5, [sp, #96]            /* save t */
     /* dot(q, K[t % cap]) -> s0 */
     mov     x0, x28
+    mov     x1, x5
+    cmp     x5, x23
+    b.lo    .ac_score_mod_ok
     udiv    x1, x5, x23
     msub    x1, x1, x23, x5          /* t % cap */
+.ac_score_mod_ok:
     mul     x1, x1, x22
     lsl     x1, x1, #1
     ldr     x12, [sp, #144]
@@ -2811,14 +2840,20 @@ lfm3_attn_core:
     add     x0, x0, x1               /* out ptr */
     str     x0, [sp, #96]            /* save out ptr */
     /* zero out */
-    mov     x1, #0
+    mov     x1, x22
+    mov     x2, x0
+    movi    v0.4s, #0
 .ac_zero:
-    cmp     x1, x22
-    b.hs    .ac_acc
-    add     x2, x0, x1, lsl #2
-    str     wzr, [x2]
-    add     x1, x1, #1
+    cmp     x1, #4
+    b.lo    .ac_zero_tail
+    st1     {v0.4s}, [x2], #16
+    sub     x1, x1, #4
     b       .ac_zero
+.ac_zero_tail:
+    cbz     x1, .ac_acc
+    str     wzr, [x2], #4
+    subs    x1, x1, #1
+    b.ne    .ac_zero_tail
 .ac_acc:
     ldr     x5, [sp, #128]           /* t = start_pos */
 .ac_acc_t:
@@ -2829,8 +2864,12 @@ lfm3_attn_core:
     ldr     x4, [x19, #CTX_BUF_ATT_SCR]
     ldr     s2, [x4, x8, lsl #2]     /* score */
     /* v ptr (t % cap) */
+    mov     x1, x5
+    cmp     x5, x23
+    b.lo    .ac_acc_mod_ok
     udiv    x1, x5, x23
     msub    x1, x1, x23, x5          /* t % cap */
+.ac_acc_mod_ok:
     mul     x1, x1, x22
     lsl     x1, x1, #1
     ldr     x13, [sp, #160]          /* V head base */
