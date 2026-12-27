@@ -57,6 +57,9 @@ lfm3_model_init:
     ldr     w11, [x20, #LFM3_HDR_N_HEADS]
     cmp     w10, w11
     b.hi    .lmi_bad
+    udiv    w12, w11, w10
+    msub    w12, w12, w10, w11
+    cbnz    w12, .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_HEAD_DIM]
     cbz     w10, .lmi_bad
     tst     w10, #1
