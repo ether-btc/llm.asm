@@ -2916,9 +2916,32 @@ lfm3_attn_core:
 /* dot_f32_f16(a_f32=x0, b_f16=x1, n=x2) -> s0 */
 dot_f32_f16:
     movi    v0.4s, #0
+    movi    v16.4s, #0
+    movi    v17.4s, #0
+    movi    v18.4s, #0
     cbz     x2, .dff_done
-    lsr     x3, x2, #2
-    cbz     x3, .dff_tail
+    lsr     x3, x2, #4
+    cbz     x3, .dff4_setup
+.dff16:
+    ld1     {v1.4s, v2.4s, v3.4s, v4.4s}, [x0], #64
+    ld1     {v5.4h, v6.4h, v7.4h, v8.4h}, [x1], #32
+    fcvtl   v5.4s, v5.4h
+    fcvtl   v6.4s, v6.4h
+    fcvtl   v7.4s, v7.4h
+    fcvtl   v8.4s, v8.4h
+    fmla    v0.4s, v1.4s, v5.4s
+    fmla    v16.4s, v2.4s, v6.4s
+    fmla    v17.4s, v3.4s, v7.4s
+    fmla    v18.4s, v4.4s, v8.4s
+    subs    x3, x3, #1
+    b.ne    .dff16
+    fadd    v0.4s, v0.4s, v16.4s
+    fadd    v17.4s, v17.4s, v18.4s
+    fadd    v0.4s, v0.4s, v17.4s
+.dff4_setup:
+    and     x3, x2, #12
+    lsr     x3, x3, #2
+    cbz     x3, .dff_reduce
 .dff4:
     ld1     {v1.4s}, [x0], #16
     ld1     {v2.4h}, [x1], #8
@@ -2926,6 +2949,7 @@ dot_f32_f16:
     fmla    v0.4s, v1.4s, v2.4s
     subs    x3, x3, #1
     b.ne    .dff4
+.dff_reduce:
     faddp   v0.4s, v0.4s, v0.4s
     faddp   s0, v0.2s
     and     x2, x2, #3
