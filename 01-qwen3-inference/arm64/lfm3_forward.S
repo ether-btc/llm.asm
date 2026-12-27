@@ -392,7 +392,8 @@ lfm3_model_init:
     lsl     x22, x22, #2             /* n_kv*head_dim*4 (K+V fp16) */
 .lmi_scan:
     cbz     x6, .lmi_scan_done
-    add     x5, x5, #63
+    adds    x5, x5, #63
+    b.cs    .lmi_bad
     and     x5, x5, #-64
     ldr     x28, [x19, #CTX_MMAP_BASE]
     ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
@@ -437,7 +438,8 @@ lfm3_model_init:
     b.cs    .lmi_bad
     adds    x5, x5, x27
     b.cs    .lmi_bad
-    add     x5, x5, #63
+    adds    x5, x5, #63
+    b.cs    .lmi_bad
     and     x5, x5, #-64
     /* q proj [dim,dim] */
     umulh   x28, x9, x17
@@ -474,7 +476,8 @@ lfm3_model_init:
     add     x28, x28, x3
     cmp     x5, x28
     b.hi    .lmi_bad
-    add     x5, x5, #63
+    adds    x5, x5, #63
+    b.cs    .lmi_bad
     and     x5, x5, #-64
     ldr     x28, [x19, #CTX_MMAP_BASE]
     ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
@@ -504,7 +507,8 @@ lfm3_model_init:
     b.cs    .lmi_bad
     b       .lmi_scan_ffn
 .lmi_scan_conv:
-    add     x5, x5, #63
+    adds    x5, x5, #63
+    b.cs    .lmi_bad
     and     x5, x5, #-64
     /* in_proj [3*dim,dim] */
     mov     x27, #3
@@ -514,7 +518,8 @@ lfm3_model_init:
     mul     x27, x27, x17
     adds    x5, x5, x27
     b.cs    .lmi_bad
-    add     x5, x5, #63
+    adds    x5, x5, #63
+    b.cs    .lmi_bad
     and     x5, x5, #-64
     /* taps [TAPS,dim] f32 */
     mov     x27, #LFM3_TAPS
@@ -526,7 +531,8 @@ lfm3_model_init:
     lsl     x27, x27, #2
     adds    x5, x5, x27
     b.cs    .lmi_bad
-    add     x5, x5, #63
+    adds    x5, x5, #63
+    b.cs    .lmi_bad
     and     x5, x5, #-64
     /* out_proj [dim,dim] */
     umulh   x28, x9, x17
@@ -551,7 +557,8 @@ lfm3_model_init:
     adds    x26, x26, x27
     b.cs    .lmi_bad
 .lmi_scan_ffn:
-    add     x5, x5, #63
+    adds    x5, x5, #63
+    b.cs    .lmi_bad
     and     x5, x5, #-64
     /* ffn_gate [hidden,dim] */
     umulh   x28, x10, x17
@@ -562,7 +569,8 @@ lfm3_model_init:
     /* ffn_up [hidden,dim] */
     adds    x5, x5, x27
     b.cs    .lmi_bad
-    add     x5, x5, #63
+    adds    x5, x5, #63
+    b.cs    .lmi_bad
     and     x5, x5, #-64
     ldr     x28, [x19, #CTX_MMAP_BASE]
     ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
@@ -831,7 +839,8 @@ lfm3_model_init:
     cmp     x4, x7
     b.hs    .lmi_layers_done
     /* align cursor to 64 */
-    add     x5, x5, #63
+    adds    x5, x5, #63
+    b.cs    .lmi_bad
     and     x5, x5, #-64
     mov     x8, x6                       /* meta record */
     ldr     w9, [x5]                     /* kind */
