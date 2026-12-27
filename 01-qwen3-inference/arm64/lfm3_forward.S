@@ -3460,6 +3460,7 @@ dot_q6k_q8k256:
  */
     .globl lfm3_lm_head_parallel
 lfm3_lm_head_parallel:
+.ifdef THREADS
     adrp    x7, worker_count
     add     x7, x7, :lo12:worker_count
     ldr     x7, [x7]
@@ -3552,6 +3553,7 @@ lfm3_lm_head_parallel:
     ldp     x19, x20, [sp, #16]
     ldp     x29, x30, [sp], #64
     ret
+.endif
 .lhp_serial:
     mov     x6, x5                  /* q8_scales */
     mov     x5, x4                  /* end=vocab_size */
