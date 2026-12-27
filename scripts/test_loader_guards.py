@@ -199,6 +199,19 @@ def test_tok_ht_merged_oob():
     assert rc != 0, ('tok_ht_merged_oob', rc, out[:200])
     assert b'GEN_TOKENS:' not in out, ('tok_ht_merged_oob', out[:200])
 
+def test_tok_vt_oob():
+    p = tmp('vt_oob.asmbin')
+    subprocess.check_call(['cp', '--reflink=auto', GOOD, p])
+    with open(p, 'r+b') as f:
+        f.seek(0x40); tok_off = struct.unpack('<Q', f.read(8))[0]
+        f.seek(tok_off + 40); vt_off = struct.unpack('<Q', f.read(8))[0]
+        f.seek(tok_off + vt_off)
+        f.write(struct.pack('<I', 128000))  # oob
+    rc, out = run(p)
+    os.unlink(p)
+    assert rc != 0, ('tok_vt_oob', rc, out[:200])
+    assert b'GEN_TOKENS:' not in out, ('tok_vt_oob', out[:200])
+
 def main():
     assert os.path.exists(BIN), BIN
     assert os.path.exists(GOOD), GOOD
@@ -213,7 +226,8 @@ def main():
         (expect_bad if kind == 'bad' else expect_no_crash)(name, b)
     test_scan_end()
     test_tok_ht_merged_oob()
-    n_bad = len(bad) + len(bad2) + sum(1 for _,_,k in layer_cases if k=='bad') + 2
+    test_tok_vt_oob()
+    n_bad = len(bad) + len(bad2) + sum(1 for _,_,k in layer_cases if k=='bad') + 3
     n_soft = len(soft) + sum(1 for _,_,k in layer_cases if k=='soft')
     print('ok', n_bad, 'reject', n_soft, 'no-crash')
 

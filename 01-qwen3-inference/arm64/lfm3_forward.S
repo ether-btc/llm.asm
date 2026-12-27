@@ -362,6 +362,20 @@ lfm3_model_init:
     b.hi    .lmi_bad
     add     x10, x23, x10
     str     x10, [x19, #LFM3_CTX_TOK_VT]
+    /* VT ids must be < vocab or 0xFFFFFFFF (empty) */
+    mov     x11, x10
+    ldr     w12, [x19, #CTX_VOCAB_SIZE]
+    mov     x14, #1
+    lsl     x14, x14, #18            /* 262144 entries */
+.lmi_vt_chk:
+    ldr     w15, [x11], #4
+    cmn     w15, #1
+    b.eq    .lmi_vt_next
+    cmp     w15, w12
+    b.hs    .lmi_bad
+.lmi_vt_next:
+    subs    x14, x14, #1
+    b.ne    .lmi_vt_chk
     /* arena: fixed buffers + per-layer KV/conv/meta (scan layer kinds) */
     ldr     x9, [x19, #CTX_DIM]
     ldr     x10, [x19, #CTX_HIDDEN_DIM]
