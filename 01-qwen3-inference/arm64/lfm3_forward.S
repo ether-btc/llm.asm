@@ -353,7 +353,7 @@ lfm3_model_init:
     add     x5, x5, #63
     and     x5, x5, #-64
     ldr     x28, [x19, #CTX_MMAP_BASE]
-    ldr     x3, [x19, #LFM3_CTX_MODEL_BYTES]
+    ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
     add     x28, x28, x3
     cmp     x5, x28
     b.hs    .lmi_bad
@@ -377,7 +377,7 @@ lfm3_model_init:
     add     x5, x5, x27               /* norm2 */
     add     x5, x5, x27               /* norm3 */
     ldr     x28, [x19, #CTX_MMAP_BASE]
-    ldr     x3, [x19, #LFM3_CTX_MODEL_BYTES]
+    ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
     add     x28, x28, x3
     cmp     x5, x28
     b.hi    .lmi_bad
@@ -418,14 +418,14 @@ lfm3_model_init:
     mul     x27, x14, x17
     add     x5, x5, x27
     ldr     x28, [x19, #CTX_MMAP_BASE]
-    ldr     x3, [x19, #LFM3_CTX_MODEL_BYTES]
+    ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
     add     x28, x28, x3
     cmp     x5, x28
     b.hi    .lmi_bad
     add     x5, x5, #63
     and     x5, x5, #-64
     ldr     x28, [x19, #CTX_MMAP_BASE]
-    ldr     x3, [x19, #LFM3_CTX_MODEL_BYTES]
+    ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
     add     x28, x28, x3
     cmp     x5, x28
     b.hi    .lmi_bad
@@ -479,7 +479,7 @@ lfm3_model_init:
     mul     x27, x9, x17
     add     x5, x5, x27
     ldr     x28, [x19, #CTX_MMAP_BASE]
-    ldr     x3, [x19, #LFM3_CTX_MODEL_BYTES]
+    ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
     add     x28, x28, x3
     cmp     x5, x28
     b.hi    .lmi_bad
@@ -507,7 +507,7 @@ lfm3_model_init:
     add     x5, x5, #63
     and     x5, x5, #-64
     ldr     x28, [x19, #CTX_MMAP_BASE]
-    ldr     x3, [x19, #LFM3_CTX_MODEL_BYTES]
+    ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
     add     x28, x28, x3
     cmp     x5, x28
     b.hi    .lmi_bad
@@ -517,7 +517,7 @@ lfm3_model_init:
     mul     x27, x9, x21
     add     x5, x5, x27
     ldr     x28, [x19, #CTX_MMAP_BASE]
-    ldr     x3, [x19, #LFM3_CTX_MODEL_BYTES]
+    ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
     add     x28, x28, x3
     cmp     x5, x28
     b.hi    .lmi_bad
