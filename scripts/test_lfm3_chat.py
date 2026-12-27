@@ -32,7 +32,7 @@ def main():
     ok('basic')
 
     # /reset then another turn (must generate before and after reset)
-    rc, out, err = run('/reset\nhello\n/exit\n')
+    rc, out, err = run('/stats\n/reset\n/stats\nhello\n/exit\n')
     both = out + err
     if rc != 0: fail('reset rc', (rc, err[-200:]))
     if '[reset]' not in both.lower():
@@ -45,6 +45,15 @@ def main():
         fail('reset missing prompt tokens', (out[-200:], err[-200:]))
     if pts[1] > pts[0] + 40:
         fail('reset not fresh', (pts, out[-200:], err[-200:]))
+    stats = re.findall(r'\[stats\]\s+tokens=(\d+)\s+pos=(\d+)', both)
+    if len(stats) < 2:
+        fail('reset missing pos stats', (out[-300:], err[-200:]))
+    tok1, pos1 = map(int, stats[0])
+    tok2, pos2 = map(int, stats[1])
+    if pos2 >= pos1:
+        fail('reset pos not rewound', (stats[:2],))
+    if pos2 != tok2:
+        fail('reset pos != tokens', (stats[:2],))
     if 'error:' in both.lower() or 'context full' in both.lower():
         fail('reset error', (out[-200:], err[-200:]))
     ok('reset')

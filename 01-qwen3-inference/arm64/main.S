@@ -715,6 +715,12 @@ decode:
     add     x1, x23, x26
     bl      write_u64
     mov     x0, #2
+    address x1, stats_pos_lbl
+    bl      write_cstr
+    mov     x0, #2
+    mov     x1, x25
+    bl      write_u64
+    mov     x0, #2
     address x1, stats_max_lbl
     bl      write_cstr
     mov     x0, #2
@@ -1196,6 +1202,7 @@ chat_stats: .asciz "/stats"
 chat_reset_msg: .asciz "[reset]\n"
 chat_ctx_full: .asciz "\n[chat] context full, exiting\n"
 stats_lbl: .asciz "[stats] tokens="
+stats_pos_lbl: .asciz " pos="
 stats_max_lbl: .asciz " max_prompt="
 
     .ifdef BAREMETAL
