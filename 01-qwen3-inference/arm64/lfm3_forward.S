@@ -2815,18 +2815,27 @@ lfm3_attn_core:
     ldr     x13, [sp, #160]          /* V head base */
     add     x1, x13, x1              /* V[t%cap] fp16 */
     ldr     x0, [sp, #96]            /* out ptr */
-    mov     x2, #0
+    dup     v2.4s, v2.s[0]
+    mov     x2, x22
 .ac_acc_d:
-    cmp     x2, x22
-    b.hs    .ac_acc_t_next
-    ldr     h0, [x1, x2, lsl #1]
-    fcvt    s0, h0
-    add     x3, x0, x2, lsl #2
-    ldr     s1, [x3]
-    fmadd   s1, s0, s2, s1
-    str     s1, [x3]
-    add     x2, x2, #1
+    cmp     x2, #4
+    b.lo    .ac_acc_d1
+    ld1     {v1.4h}, [x1], #8
+    fcvtl   v1.4s, v1.4h
+    ld1     {v3.4s}, [x0]
+    fmla    v3.4s, v1.4s, v2.4s
+    st1     {v3.4s}, [x0], #16
+    sub     x2, x2, #4
     b       .ac_acc_d
+.ac_acc_d1:
+    cbz     x2, .ac_acc_t_next
+    ldr     h0, [x1], #2
+    fcvt    s0, h0
+    ldr     s1, [x0]
+    fmadd   s1, s0, s2, s1
+    str     s1, [x0], #4
+    subs    x2, x2, #1
+    b.ne    .ac_acc_d1
 .ac_acc_t_next:
     add     x5, x5, #1
     b       .ac_acc_t
