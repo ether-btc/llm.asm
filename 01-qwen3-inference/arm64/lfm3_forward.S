@@ -61,6 +61,23 @@ lfm3_model_init:
     cbz     w10, .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_MAX_SEQ]
     cbz     w10, .lmi_bad
+    mov     w11, #0x100000
+    cmp     w10, w11
+    b.hi    .lmi_bad
+    /* eos ids must be in vocab */
+    ldr     w11, [x20, #LFM3_HDR_VOCAB_SIZE]
+    ldr     w10, [x20, #LFM3_HDR_EOS_1]
+    cmp     w10, w11
+    b.hs    .lmi_bad
+    ldr     w10, [x20, #LFM3_HDR_EOS_2]
+    cmp     w10, w11
+    b.hs    .lmi_bad
+    /* ht_mask: nonzero power-of-two-minus-one */
+    ldr     w10, [x20, #LFM3_HDR_HT_MASK]
+    cbz     w10, .lmi_bad
+    add     w11, w10, #1
+    tst     w10, w11
+    b.ne    .lmi_bad
     /* rms_eps: positive finite */
     ldr     w10, [x20, #LFM3_HDR_RMS_EPS]
     cbz     w10, .lmi_bad
