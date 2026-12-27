@@ -2742,29 +2742,43 @@ lfm3_attn_core:
     ldr     x6, [sp, #128]           /* start_pos */
     sub     x8, x24, x6
     add     x8, x8, #1               /* count */
-    mov     x5, #0
-    fmov    s17, wzr                 /* sum */
-    str     s17, [sp, #144]
+    ldr     x4, [x19, #CTX_BUF_ATT_SCR]
+    ldr     s16, [sp, #140]
+    dup     v16.4s, v16.s[0]
+    movi    v17.4s, #0
     str     x8, [sp, #176]           /* save count */
 .ac_sm1:
-    ldr     x8, [sp, #176]
-    cmp     x5, x8
-    b.hs    .ac_sm2
-    str     x5, [sp, #96]
-    ldr     x4, [x19, #CTX_BUF_ATT_SCR]
-    ldr     s0, [x4, x5, lsl #2]
-    ldr     s16, [sp, #140]
-    fsub    s0, s0, s16
+    cmp     x8, #4
+    b.lo    .ac_sm1_reduce
+    ld1     {v0.4s}, [x4]
+    fsub    v0.4s, v0.4s, v16.4s
+    str     x4, [sp, #96]
+    str     x8, [sp, #104]
     bl      fast_expf
-    ldr     x5, [sp, #96]
-    ldr     x4, [x19, #CTX_BUF_ATT_SCR]
-    str     s0, [x4, x5, lsl #2]
-    ldr     s17, [sp, #144]
-    fadd    s17, s17, s0
-    str     s17, [sp, #144]
-    add     x5, x5, #1
+    ldr     x4, [sp, #96]
+    ldr     x8, [sp, #104]
+    st1     {v0.4s}, [x4], #16
+    fadd    v17.4s, v17.4s, v0.4s
+    sub     x8, x8, #4
     b       .ac_sm1
+.ac_sm1_reduce:
+    faddp   v17.4s, v17.4s, v17.4s
+    faddp   s17, v17.2s
+    cbz     x8, .ac_sm2
+.ac_sm1_tail:
+    ldr     s0, [x4]
+    fsub    s0, s0, s16
+    str     x4, [sp, #96]
+    str     x8, [sp, #104]
+    bl      fast_expf
+    ldr     x4, [sp, #96]
+    ldr     x8, [sp, #104]
+    str     s0, [x4], #4
+    fadd    s17, s17, s0
+    subs    x8, x8, #1
+    b.ne    .ac_sm1_tail
 .ac_sm2:
+    str     s17, [sp, #144]
     /* normalize */
     ldr     s17, [sp, #144]
     fmov    s1, #1.0
