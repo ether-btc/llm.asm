@@ -64,6 +64,14 @@ lfm3_model_init:
     cbz     w10, .lmi_bad
     tst     w10, #1
     b.ne    .lmi_bad
+    /* n_heads * head_dim must equal dim */
+    ldr     w11, [x20, #LFM3_HDR_N_HEADS]
+    ldr     w12, [x20, #LFM3_HDR_DIM]
+    umulh   x9, x11, x10
+    cbnz    x9, .lmi_bad
+    mul     w11, w11, w10
+    cmp     w11, w12
+    b.ne    .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_VOCAB_SIZE]
     cbz     w10, .lmi_bad
     ldr     w10, [x20, #LFM3_HDR_MAX_SEQ]
