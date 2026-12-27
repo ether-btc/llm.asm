@@ -1543,6 +1543,7 @@ project:
     .endif
 
 /* dequant_row_q8_0(row, out, K, fp16_scales) */
+    .globl dequant_row_q8_0
 dequant_row_q8_0:
     add     x4, x0, x2
 .Ldeq_block:
