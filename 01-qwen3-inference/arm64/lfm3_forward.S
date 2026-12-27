@@ -602,8 +602,8 @@ lfm3_model_init:
     mul     x27, x27, x13
     adds    x26, x26, x27
     b.cs    .lmi_bad
-    /* alignment slack */
-    add     x26, x26, #4096
+    /* alignment slack (per-layer alignment, up to 256 layers) */
+    add     x26, x26, #16384
     /* Q8 scratch for matmul_q4_0 input (hidden_dim + hidden_dim/8) */
     add     x26, x26, #65536
     /* 2nd token buffers for 2-tok prefill: x,xb,q,att_out (4*dim*4) + gate,up (2*hidden*4) + k1,v1 (2*kv_dim*4) + xq (65536) */
@@ -969,6 +969,18 @@ lfm3_model_init:
     add     x4, x4, #1
     b       .lmi_layer
 .lmi_layers_done:
+    /* arena cursor must be within allocation */
+    ldr     x28, [x19, #CTX_ARENA_BASE]
+    ldr     x27, [x19, #CTX_ARENA_SIZE]
+    add     x28, x28, x27
+    cmp     x3, x28
+    b.hi    .lmi_bad
+    /* file cursor must match scanned end */
+    ldr     x28, [x19, #CTX_MMAP_BASE]
+    ldr     x27, [x20, #LFM3_HDR_OFF_FINAL_NORM]
+    add     x28, x28, x27
+    cmp     x5, x28
+    b.ne    .lmi_bad
     mov     x0, #0
 .lmi_ret:
     ldp     x27, x28, [sp, #80]
