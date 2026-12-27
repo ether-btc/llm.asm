@@ -39,6 +39,12 @@ def main():
         fail('reset marker', (out[-200:], err[-200:]))
     if both.lower().count('decode_tokens:') < 2:
         fail('reset missing post-reset decode', (out[-200:], err[-200:]))
+    import re
+    pts = [int(x) for x in re.findall(r'PROMPT_TOKENS:(\d+)', both)]
+    if len(pts) < 2:
+        fail('reset missing prompt tokens', (out[-200:], err[-200:]))
+    if pts[1] > pts[0] + 40:
+        fail('reset not fresh', (pts, out[-200:], err[-200:]))
     if 'error:' in both.lower() or 'context full' in both.lower():
         fail('reset error', (out[-200:], err[-200:]))
     ok('reset')
