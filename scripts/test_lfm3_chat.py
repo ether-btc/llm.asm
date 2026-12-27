@@ -31,15 +31,16 @@ def main():
         fail('basic no decode', (out[-200:], err[-200:]))
     ok('basic')
 
-    # /reset then another turn
+    # /reset then another turn (must generate before and after reset)
     rc, out, err = run('/reset\nhello\n/exit\n')
     both = out + err
     if rc != 0: fail('reset rc', (rc, err[-200:]))
     if '[reset]' not in both.lower():
         fail('reset marker', (out[-200:], err[-200:]))
-    if 'decode_tokens:' not in both.lower():
-        fail('reset no decode', (out[-200:], err[-200:]))
-    if 'error:' in both.lower(): fail('reset error', (out[-200:], err[-200:]))
+    if both.lower().count('decode_tokens:') < 2:
+        fail('reset missing post-reset decode', (out[-200:], err[-200:]))
+    if 'error:' in both.lower() or 'context full' in both.lower():
+        fail('reset error', (out[-200:], err[-200:]))
     ok('reset')
 
     # EOF exits cleanly
