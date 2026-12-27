@@ -2,11 +2,11 @@
 import os, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BIN = os.path.join(ROOT, '01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm')
+CMD = sys.argv[1:] or [os.path.join(ROOT, '01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm')]
 MODEL = os.path.join(ROOT, '../models/lfm3-1.7b-qad-q4_0.max64k.asmbin')
 
 def run(inp, extra=()):
-    cmd = [BIN, '-m', MODEL, '--chat', '-p', 'Say hi.', '-n', '8', '--temp', '0', *extra]
+    cmd = CMD + ['-m', MODEL, '--chat', '-p', 'Say hi.', '-n', '8', '--temp', '0', *extra]
     p = subprocess.run(cmd, input=inp.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
     return p.returncode, p.stdout.decode(errors='ignore'), p.stderr.decode(errors='ignore')
 
@@ -18,7 +18,7 @@ def ok(name):
     print(f'ok {name}')
 
 def main():
-    if not os.path.exists(BIN): fail('bin', BIN)
+    if not os.path.exists(CMD[-1]): fail('bin', CMD)
     if not os.path.exists(MODEL): fail('model', MODEL)
 
     # basic chat: initial prompt runs, then /stats + /exit
