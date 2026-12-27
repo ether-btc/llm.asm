@@ -3,7 +3,11 @@ import os, random, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CMD = sys.argv[1:] or [os.path.join(ROOT, '01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm')]
-GOOD = os.path.join(ROOT, '../models/lfm3-1.7b-qad-q4_0.max64k.asmbin')
+GOOD = os.environ.get('GOOD_MODEL') or next((p for p in [
+    os.path.join(ROOT, '../models/qwen35-2b-q4_0-v3.max64k.asmbin'),
+    os.path.join(ROOT, '../models/qwen35-2b-q4_0-v3.max4k.asmbin'),
+    os.path.join(ROOT, '../models/lfm3-1.7b-qad-q4_0.max64k.asmbin'),
+] if os.path.exists(p)), os.path.join(ROOT, '../models/qwen35-2b-q4_0-v3.max64k.asmbin'))
 
 def run(model, timeout=20):
     r = subprocess.run(CMD + ['-m', model, '--tokens', '1', '-n', '1', '--print-tokens'],
@@ -107,7 +111,7 @@ def mutate_header_fields():
     cases.append(('trunc_hdr', read_hdr()))
     return cases
 
-def mutate_prefix_bytes(prefix):
+def mutate_prefix_bytes(prefix, ver=7):
     rnd = random.Random(0xC0DE)
     bad, soft = [], []
     for i in range(40):
@@ -124,13 +128,14 @@ def mutate_prefix_bytes(prefix):
         if n <= len(prefix): bad.append((f'trunc_{n}', bytearray(prefix[:n])))
     hdr = prefix[:256]
     tok = struct.unpack_from('<Q', hdr, 0x40)[0]
-    if tok + 256 <= len(prefix):
+    # Tokenizer-layout mutations are v7/LFM3-specific.
+    if ver >= 7 and tok + 256 <= len(prefix):
         for i in range(20):
             b = bytearray(prefix)
             off = tok + rnd.randrange(0, 256)
             b[off] ^= 1 << rnd.randrange(0, 8)
             soft.append((f'tokflip_{i}_{off}', b))
-    if tok + 64 <= len(prefix):
+    if ver >= 7 and tok + 64 <= len(prefix):
         for field in range(0, 48, 8):
             b = bytearray(prefix)
             struct.pack_into('<Q', b, tok + field, 0xFFFFFFFFFFFF)
@@ -230,15 +235,18 @@ def test_full_model_cases():
 def main():
     if not os.path.exists(CMD[-1]): raise SystemExit(f'missing {CMD}')
     if not os.path.exists(GOOD): raise SystemExit(f'missing {GOOD}')
+    with open(GOOD, 'rb') as f:
+        ver = struct.unpack_from('<I', f.read(8), 4)[0]
     for name, b in mutate_header_fields(): expect_bad(name, b)
     prefix = read_prefix()
-    bad2, soft = mutate_prefix_bytes(prefix)
+    bad2, soft = mutate_prefix_bytes(prefix, ver=ver)
     for name, b in bad2: expect_bad(name, b)
     for name, b in soft: expect_no_crash(name, b)
-    for name, b, kind in read_layer_cases():
-        (expect_bad if kind == 'bad' else expect_no_crash)(name, b)
-    test_full_model_cases()
-    print(f"ok {counts['bad']} reject {counts['soft']} no-crash")
+    if ver >= 7:
+        for name, b, kind in read_layer_cases():
+            (expect_bad if kind == 'bad' else expect_no_crash)(name, b)
+        test_full_model_cases()
+    print(f"ok {counts['bad']} reject {counts['soft']} no-crash ver={ver}")
 
 if __name__ == '__main__':
     main()
