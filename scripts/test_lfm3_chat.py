@@ -23,25 +23,32 @@ def main():
 
     # basic chat: initial prompt runs, then /stats + /exit
     rc, out, err = run('/stats\n/exit\n')
-    if rc != 0: fail('basic rc', rc)
     both = out + err
-    if '[stats]' not in both.lower() and 'tokens' not in both.lower():
+    if rc != 0: fail('basic rc', rc)
+    if '[stats]' not in both.lower() or 'tokens' not in both.lower():
         fail('basic stats', (out[-200:], err[-200:]))
+    if 'decode_tokens:' not in both.lower():
+        fail('basic no decode', (out[-200:], err[-200:]))
     ok('basic')
 
     # /reset then another turn
     rc, out, err = run('/reset\nhello\n/exit\n')
+    both = out + err
     if rc != 0: fail('reset rc', (rc, err[-200:]))
-    if '[reset]' not in out.lower() and 'reset' not in out.lower():
-        # reset may just print a prompt marker; accept clean exit
-        pass
-    if 'error:' in (out + err).lower(): fail('reset error', (out[-200:], err[-200:]))
+    if '[reset]' not in both.lower():
+        fail('reset marker', (out[-200:], err[-200:]))
+    if 'decode_tokens:' not in both.lower():
+        fail('reset no decode', (out[-200:], err[-200:]))
+    if 'error:' in both.lower(): fail('reset error', (out[-200:], err[-200:]))
     ok('reset')
 
     # EOF exits cleanly
     rc, out, err = run('')
+    both = out + err
     if rc != 0: fail('eof rc', rc)
-    if 'error:' in (out + err).lower(): fail('eof error', (out[-200:], err[-200:]))
+    if 'decode_tokens:' not in both.lower():
+        fail('eof no decode', (out[-200:], err[-200:]))
+    if 'error:' in both.lower(): fail('eof error', (out[-200:], err[-200:]))
     ok('eof')
 
     print('ok 3 cases')

@@ -16,7 +16,7 @@ OBJECTS += workers
 THREAD_LDFLAGS := --wrap=matmul_q8_0_range
 endif
 
-.PHONY: all test smoke guard-smoke parity-smoke check
+.PHONY: all test smoke guard-smoke parity-smoke chat-smoke check
 ifeq ($(PREFILL),1)
 ARM_BUILD := $(ARM_BUILD)/prefill
 ARM_ASFLAGS += --defsym PREFILL=1
