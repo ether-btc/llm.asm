@@ -8,7 +8,7 @@ ARM_BUILD := $(ARM_BUILD)/q4
 ARM_ASFLAGS += --defsym Q4=1
 endif
 
-OBJECTS := main transformer attention syscalls math matmul q4 lfm3_forward
+OBJECTS := main transformer attention syscalls math matmul q4 lfm3_forward qwen35_forward
 ifeq ($(THREADS),1)
 ARM_BUILD := $(ARM_BUILD)/threads
 ARM_ASFLAGS += --defsym THREADS=1

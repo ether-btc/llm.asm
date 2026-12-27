@@ -43,6 +43,7 @@
 .equ ASMBIN_MAGIC,          0x4C4D5341
 .equ ASMBIN_VERSION,        1
 .equ ASMBIN_VERSION_V2,     2
+.equ ASMBIN_VERSION_V3,     3
 .equ HDR_FLAG_TIED_EMB,     1
 .equ HDR_FLAG_QK_NORM,      2
 .equ HDR_FLAG_FP16_SCALES,  4
@@ -202,3 +203,46 @@
 
 .equ ARCH_QWEN3,            0
 .equ ARCH_LFM3,             1
+.equ ARCH_QWEN35,           2
+
+/* --- Qwen3.5 v3 (.asmbin) additions --- */
+/* Header (256 bytes). Base offsets 0..120 match v1/v2/v4. */
+.equ V3_HDR_OFF_LAYER_TABLE,    128    /* u64 */
+.equ V3_HDR_LAYER_TYPE_MASK,    136    /* u64: bit l set => DeltaNet (type 1) */
+.equ V3_HDR_N_LIN_K_HEADS,      144    /* u32 */
+.equ V3_HDR_N_LIN_V_HEADS,      148    /* u32 */
+.equ V3_HDR_LIN_K_DIM,          152    /* u32 */
+.equ V3_HDR_LIN_V_DIM,          156    /* u32 */
+.equ V3_HDR_CONV_K,             160    /* u32 */
+.equ V3_HDR_ROT_DIM,            164    /* u32 (partial rope dim; 0/full => head_dim) */
+.equ V3_HDR_FLAGS2,             168    /* u32 */
+.equ V3_HDR_RESERVED172,        172    /* u32 */
+.equ V3_HDR_TOK_ENDOFTEXT,      176    /* u32 */
+.equ V3_HDR_TOK_IM_START,       180
+.equ V3_HDR_TOK_IM_END,         184
+.equ V3_HDR_TOK_THINK_START,    188
+.equ V3_HDR_TOK_THINK_END,      192
+.equ V3_HDR_TOK_USER,           196
+.equ V3_HDR_TOK_ASSISTANT,      200
+.equ V3_HDR_TOK_NL,             204
+.equ V3_HDR_TOK_NL2,            208
+.equ V3_HDR_ARGMAX_LIMIT,       212    /* u32: valid token ids < this */
+.equ V3_HDR_OFF_SIGNS,          216    /* u64 (TERNARY only) */
+.equ V3_HDR_SIZE,               256
+
+/* v3 flags2 bits */
+.equ V3_FLAG2_ATTN_OUT_GATE,    1
+.equ V3_FLAG2_NORMS_1PW_BAKED,  2
+.equ V3_FLAG2_EXT_QUANT,        4
+.equ V3_FLAG2_TERNARY,          8
+
+/* v3 descriptor: u32 type, u32 qtypes, u64 slot[16] = 136 bytes */
+.equ V3_DESC_TYPE,              0
+.equ V3_DESC_QTYPES,            4
+.equ V3_DESC_SLOTS,             8
+.equ V3_DESC_STRIDE,            136
+.equ V3_DESC_NSLOTS,            16
+
+/* v3 layer types */
+.equ V3_LAYER_FULL_ATTN,        0
+.equ V3_LAYER_LINEAR_ATTN,      1

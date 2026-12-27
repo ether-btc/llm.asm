@@ -153,6 +153,8 @@ model_init:
     b.eq    .mi_check
     cmp     w9, #ASMBIN_VERSION_V7
     b.eq    .mi_lfm3
+    cmp     w9, #ASMBIN_VERSION_V3
+    b.eq    .mi_qwen35
     b       .mi_err_badhdr
 .mi_lfm3:
     mov     w9, #ARCH_LFM3
@@ -165,6 +167,23 @@ model_init:
     bl      lfm3_model_init
     cbz     x0, .mi_ret
     /* lfm3_model_init failed; unmap and return error */
+    mov     x19, x0                     /* save error */
+    mov     x0, x20
+    mov     x1, x21
+    bl      sys_munmap
+    mov     x0, x19
+    b       .mi_ret
+.mi_qwen35:
+    mov     w9, #ARCH_QWEN35
+    adrl    x10, g_model_arch
+    str     x9, [x10]
+    mov     x0, x20                     /* base */
+    mov     x1, x21                     /* file size */
+    mov     x2, x22                     /* max_seq_override */
+    mov     x3, x19                     /* ctx */
+    bl      qwen35_model_init
+    cbz     x0, .mi_ret
+    /* qwen35_model_init failed; unmap and return error */
     mov     x19, x0                     /* save error */
     mov     x0, x20
     mov     x1, x21
@@ -834,6 +853,8 @@ transformer_forward:
     adrl    x9, g_model_arch
     ldr     w9, [x9]
     cbz     w9, .tf_qwen3
+    cmp     w9, #ARCH_QWEN35
+    b.eq    .tf_qwen35
     /* LFM3 path */
     .ifdef PREFILL
     /* x0=tokens_ptr, x1=pos, x2=compute_logits, x3=count */
@@ -914,6 +935,29 @@ transformer_forward:
     stp     x29, x30, [sp, #-16]!
     mov     x29, sp
     bl      lfm3_forward
+    ldp     x29, x30, [sp], #16
+    ret
+    .endif
+.tf_qwen35:
+    /* Qwen3.5 forward (P2 scaffold). */
+    .ifdef PREFILL
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    mov     x3, x2                          /* compute_logits */
+    mov     x2, x1                          /* pos */
+    ldr     w1, [x0]                        /* first token only for scaffold */
+    adrl    x0, g_ctx
+    bl      qwen35_forward
+    ldp     x29, x30, [sp], #16
+    ret
+    .else
+    mov     x3, x2
+    mov     x2, x1
+    mov     x1, x0
+    adrl    x0, g_ctx
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    bl      qwen35_forward
     ldp     x29, x30, [sp], #16
     ret
     .endif
