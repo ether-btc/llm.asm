@@ -694,10 +694,11 @@ qwen35_forward:
     ldr     x0, [x26, #Q35_LM_SLOTS + 4*8]
     ldr     x1, [x19, #Q35_CTX_WORK_A]
     ldr     x2, [x19, #Q35_CTX_BUF_UP]
-    ldr     w4, [x19, #CTX_DIM]              /* K */
-    ldr     w3, [x19, #CTX_HIDDEN_DIM]
-    lsl     w3, w3, #1                       /* M */
-    bl      matmul_q4_0
+    ldr     w3, [x19, #CTX_DIM]              /* K */
+    mov     x4, xzr                          /* first row */
+    ldr     w5, [x19, #CTX_HIDDEN_DIM]
+    lsl     w5, w5, #1                       /* end row = M */
+    bl      matmul_q4_0_range
     /* silu(gate)*up */
     ldr     w4, [x19, #CTX_HIDDEN_DIM]
     ldr     x0, [x19, #Q35_CTX_BUF_UP]
@@ -724,9 +725,10 @@ qwen35_forward:
     ldr     x0, [x26, #Q35_LM_SLOTS + 5*8]
     ldr     x1, [x19, #Q35_CTX_WORK_A]
     ldr     x2, [x19, #Q35_CTX_BUF_TMP]
-    ldr     w4, [x19, #CTX_HIDDEN_DIM]       /* K */
-    ldr     w3, [x19, #CTX_DIM]              /* M */
-    bl      matmul_q4_0
+    ldr     w3, [x19, #CTX_HIDDEN_DIM]       /* K */
+    mov     x4, xzr                          /* first row */
+    ldr     w5, [x19, #CTX_DIM]              /* end row = M */
+    bl      matmul_q4_0_range
     ldr     x0, [x19, #Q35_CTX_BUF_X]
     ldr     x1, [x19, #Q35_CTX_BUF_TMP]
     ldr     w2, [x19, #CTX_DIM]
@@ -937,14 +939,15 @@ qwen35_forward:
     ldr     x0, [x26, #Q35_LM_SLOTS + 2*8]
     ldr     x1, [x19, #Q35_CTX_WORK_A]
     ldr     x2, [x19, #Q35_CTX_BUF_MIXED]
-    ldr     w4, [x19, #CTX_DIM]              /* K */
-    ldr     w3, [x19, #Q35_CTX_Q_DIM]        /* M */
-    ldr     w5, [x19, #Q35_CTX_KV_DIM]
-    add     w3, w3, w5
-    add     w3, w3, w5
-    ldr     w5, [x19, #Q35_CTX_Q_DIM]
-    add     w3, w3, w5
-    bl      matmul_q4_0
+    ldr     w3, [x19, #CTX_DIM]              /* K */
+    mov     x4, xzr                          /* first row */
+    ldr     w5, [x19, #Q35_CTX_Q_DIM]        /* end row = M */
+    ldr     w9, [x19, #Q35_CTX_KV_DIM]
+    add     w5, w5, w9
+    add     w5, w5, w9
+    ldr     w9, [x19, #Q35_CTX_Q_DIM]
+    add     w5, w5, w9
+    bl      matmul_q4_0_range
     /* split */
     ldr     x0, [x19, #Q35_CTX_BUF_MIXED]
     ldr     x1, [x19, #Q35_CTX_BUF_Q]
@@ -1274,9 +1277,10 @@ qwen35_forward:
     ldr     x0, [x26, #Q35_LM_SLOTS + 3*8]
     ldr     x1, [x19, #Q35_CTX_WORK_A]
     ldr     x2, [x19, #Q35_CTX_BUF_TMP]
-    ldr     w4, [x19, #Q35_CTX_Q_DIM]        /* K */
-    ldr     w3, [x19, #CTX_DIM]              /* M */
-    bl      matmul_q4_0
+    ldr     w3, [x19, #Q35_CTX_Q_DIM]        /* K */
+    mov     x4, xzr                          /* first row */
+    ldr     w5, [x19, #CTX_DIM]              /* end row = M */
+    bl      matmul_q4_0_range
     /* residual */
     ldr     x0, [x19, #Q35_CTX_BUF_X]
     ldr     x1, [x19, #Q35_CTX_BUF_TMP]
@@ -1313,11 +1317,12 @@ qwen35_forward:
     ldr     x0, [x26, #Q35_LM_SLOTS + 2*8]
     ldr     x1, [x19, #Q35_CTX_WORK_A]
     ldr     x2, [x19, #Q35_CTX_BUF_MIXED]
-    ldr     w4, [x19, #CTX_DIM]              /* K */
-    ldr     w3, [x19, #Q35_CTX_CONV_CH]      /* M */
-    ldr     w5, [x19, #Q35_CTX_Z_DIM]
-    add     w3, w3, w5                       /* qkv + z */
-    bl      matmul_q4_0
+    ldr     w3, [x19, #CTX_DIM]              /* K */
+    mov     x4, xzr                          /* first row */
+    ldr     w5, [x19, #Q35_CTX_CONV_CH]      /* end row = M */
+    ldr     w9, [x19, #Q35_CTX_Z_DIM]
+    add     w5, w5, w9                       /* qkv + z */
+    bl      matmul_q4_0_range
     /* split mixed->qkv and z */
     /* mixed has [qkv(conv_ch)] [z(z_dim)] */
     ldr     x0, [x19, #Q35_CTX_BUF_MIXED]
@@ -1699,9 +1704,10 @@ qwen35_forward:
     ldr     x0, [x26, #Q35_LM_SLOTS + 3*8]
     ldr     x1, [x19, #Q35_CTX_WORK_A]
     ldr     x2, [x19, #Q35_CTX_BUF_TMP]
-    ldr     w4, [x19, #Q35_CTX_Z_DIM]        /* K = n_v*d_v */
-    ldr     w3, [x19, #CTX_DIM]              /* M */
-    bl      matmul_q4_0
+    ldr     w3, [x19, #Q35_CTX_Z_DIM]        /* K = n_v*d_v */
+    mov     x4, xzr                          /* first row */
+    ldr     w5, [x19, #CTX_DIM]              /* end row = M */
+    bl      matmul_q4_0_range
     /* residual */
     ldr     x0, [x19, #Q35_CTX_BUF_X]
     ldr     x1, [x19, #Q35_CTX_BUF_TMP]

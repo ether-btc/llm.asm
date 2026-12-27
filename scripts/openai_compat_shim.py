@@ -6,7 +6,7 @@ an OpenAI chat model. Minimal, stdlib-only, single-request-per-process.
 
 Endpoints:
   GET  /v1/models
-  POST /v1/chat/completions   (stream=false only)
+  POST /v1/chat/completions   (streaming and non-streaming, tool calling)
 
 Environment:
   ASM_LLM_BIN      default: ../01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm
@@ -19,6 +19,8 @@ Environment:
   ASM_LLM_TIMEOUT  default: 300 seconds
   ASM_LLM_HOST     default: 127.0.0.1
   ASM_LLM_PORT     default: 8081
+  ASM_LLM_PROMPT_CHARS default: 4000 (prompt budget before compaction)
+  ASM_LLM_DEBUG    default: 0 (1 = prompt sizes + tracebacks on stderr)
 """
 from __future__ import annotations
 
@@ -35,6 +37,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BIN = str(ROOT / "01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm")
 DEFAULT_MODEL = str(ROOT.parent / "models" / "qwen35-2b-q4_0-v3.max4k.asmbin")
+DEBUG = os.environ.get("ASM_LLM_DEBUG", "0") == "1"
 
 
 def _env_int(name: str, default: int, lo: int, hi: int) -> int:
@@ -344,7 +347,8 @@ def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
             system = system[:1500] + "\n...[trimmed]..."
         if len(prompt) > 2500:
             prompt = prompt[-2500:]
-    sys.stderr.write(f"[shim] prompt_chars={len(prompt)} system_chars={len(system)} total={len(prompt)+len(system)}\n")
+    if DEBUG:
+        sys.stderr.write(f"[shim] prompt_chars={len(prompt)} system_chars={len(system)} total={len(prompt)+len(system)}\n")
     if not isinstance(system, str):
         raise ValueError("system prompt must be a string")
 
@@ -570,8 +574,9 @@ class Handler(BaseHTTPRequestHandler):
         except subprocess.TimeoutExpired:
             self._send_json(504, {"error": {"message": "asm-llm timeout", "type": "timeout"}})
         except Exception as e:
-            import traceback
-            traceback.print_exc()
+            if DEBUG:
+                import traceback
+                traceback.print_exc()
             self._send_json(500, {"error": {"message": str(e), "type": "server_error"}})
 
 
