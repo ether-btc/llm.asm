@@ -26,16 +26,23 @@ def write_bytes(name, b):
     with open(p, 'wb') as f: f.write(b)
     return p
 
+counts = {'bad': 0, 'soft': 0}
+
+def expect_bad_path(name, path, timeout=20):
+    rc, out = run(path, timeout=timeout)
+    if rc == 0 or b'GEN_TOKENS:' in out:
+        raise SystemExit(f'FAIL {name} rc={rc} out={out[:200]!r}')
+    counts['bad'] += 1
+
 def expect_bad(name, b, timeout=20):
-    p = write_bytes(name, b)
-    rc, out = run(p, timeout=timeout)
-    assert rc != 0, (name, rc, out[:200])
-    assert b'GEN_TOKENS:' not in out, (name, out[:200])
+    expect_bad_path(name, write_bytes(name, b), timeout=timeout)
 
 def expect_no_crash(name, b, timeout=20):
     p = write_bytes(name, b)
     rc, out = run(p, timeout=timeout)
-    assert rc >= 0 and rc < 128, (name, rc, out[:200])
+    if rc < 0 or rc >= 128:
+        raise SystemExit(f'FAIL {name} rc={rc} out={out[:200]!r}')
+    counts['soft'] += 1
 
 def mutate_header_fields():
     cases = []
@@ -173,81 +180,65 @@ def read_layer_cases():
     cases.append(('layer_payload_flip', b, 'soft'))
     return cases
 
-def test_scan_end():
-    p = tmp('scan_end.asmbin')
-    subprocess.check_call(['cp', '--reflink=auto', GOOD, p])
-    with open(p, 'r+b') as f:
-        f.seek(16); f.write(struct.pack('<I', 23))  # fewer layers => cursor ends before off_final_norm
-    rc, out = run(p)
-    os.unlink(p)
-    assert rc != 0, ('scan_end', rc, out[:200])
-    assert b'GEN_TOKENS:' not in out, ('scan_end', out[:200])
-
-def test_tok_ht_merged_oob():
-    p = tmp('ht_oob.asmbin')
+def test_full_model_cases():
+    p = tmp('full_mut.asmbin')
     subprocess.check_call(['cp', '--reflink=auto', GOOD, p])
     with open(p, 'r+b') as f:
         f.seek(0x40); tok_off = struct.unpack('<Q', f.read(8))[0]
         f.seek(tok_off + 24); ht_off = struct.unpack('<Q', f.read(8))[0]
+        f.seek(tok_off + 40); vt_off = struct.unpack('<Q', f.read(8))[0]
+
+    with open(p, 'r+b') as f:
+        f.seek(16); orig = f.read(4); f.seek(16); f.write(struct.pack('<I', 23))
+    expect_bad_path('scan_end', p)
+    with open(p, 'r+b') as f:
+        f.seek(16); f.write(orig)
+
         off = tok_off + ht_off
+        f.seek(off); orig_ht = f.read(16)
         f.seek(off)
         f.write(struct.pack('<Q', 12345))
-        f.write(struct.pack('<I', 128000))  # merged id == vocab
-        f.write(struct.pack('<i', 0))       # occupied
-    rc, out = run(p)
-    os.unlink(p)
-    assert rc != 0, ('tok_ht_merged_oob', rc, out[:200])
-    assert b'GEN_TOKENS:' not in out, ('tok_ht_merged_oob', out[:200])
-
-def test_tok_vt_oob():
-    p = tmp('vt_oob.asmbin')
-    subprocess.check_call(['cp', '--reflink=auto', GOOD, p])
+        f.write(struct.pack('<I', 128000))
+        f.write(struct.pack('<i', 0))
+    expect_bad_path('tok_ht_merged_oob', p)
     with open(p, 'r+b') as f:
-        f.seek(0x40); tok_off = struct.unpack('<Q', f.read(8))[0]
-        f.seek(tok_off + 40); vt_off = struct.unpack('<Q', f.read(8))[0]
-        f.seek(tok_off + vt_off)
-        f.write(struct.pack('<I', 128000))  # oob
-    rc, out = run(p)
-    os.unlink(p)
-    assert rc != 0, ('tok_vt_oob', rc, out[:200])
-    assert b'GEN_TOKENS:' not in out, ('tok_vt_oob', out[:200])
-
-def test_tok_ht_key_oob():
-    p = tmp('ht_key_oob.asmbin')
-    subprocess.check_call(['cp', '--reflink=auto', GOOD, p])
-    with open(p, 'r+b') as f:
-        f.seek(0x40); tok_off = struct.unpack('<Q', f.read(8))[0]
-        f.seek(tok_off + 24); ht_off = struct.unpack('<Q', f.read(8))[0]
         off = tok_off + ht_off
+        f.seek(off); f.write(orig_ht)
+
+        off = tok_off + vt_off
+        f.seek(off); orig_vt = f.read(4)
+        f.seek(off); f.write(struct.pack('<I', 128000))
+    expect_bad_path('tok_vt_oob', p)
+    with open(p, 'r+b') as f:
+        off = tok_off + vt_off
+        f.seek(off); f.write(orig_vt)
+
+        off = tok_off + ht_off
+        f.seek(off); orig_ht2 = f.read(16)
         f.seek(off)
-        f.write(struct.pack('<I', 128000))  # key low oob
+        f.write(struct.pack('<I', 128000))
         f.write(struct.pack('<I', 1))
         f.write(struct.pack('<I', 100))
         f.write(struct.pack('<i', 0))
-    rc, out = run(p)
+    expect_bad_path('tok_ht_key_oob', p)
+    with open(p, 'r+b') as f:
+        off = tok_off + ht_off
+        f.seek(off); f.write(orig_ht2)
     os.unlink(p)
-    assert rc != 0, ('tok_ht_key_oob', rc, out[:200])
-    assert b'GEN_TOKENS:' not in out, ('tok_ht_key_oob', out[:200])
+
 
 def main():
-    assert os.path.exists(BIN), BIN
-    assert os.path.exists(GOOD), GOOD
-    bad = mutate_header_fields()
-    for name, b in bad: expect_bad(name, b)
+    if not os.path.exists(BIN): raise SystemExit(f'missing {BIN}')
+    if not os.path.exists(GOOD): raise SystemExit(f'missing {GOOD}')
+    for name, b in mutate_header_fields(): expect_bad(name, b)
     prefix = read_prefix()
     bad2, soft = mutate_prefix_bytes(prefix)
     for name, b in bad2: expect_bad(name, b)
     for name, b in soft: expect_no_crash(name, b)
-    layer_cases = read_layer_cases()
-    for name, b, kind in layer_cases:
+    for name, b, kind in read_layer_cases():
         (expect_bad if kind == 'bad' else expect_no_crash)(name, b)
-    test_scan_end()
-    test_tok_ht_merged_oob()
-    test_tok_vt_oob()
-    test_tok_ht_key_oob()
-    n_bad = len(bad) + len(bad2) + sum(1 for _,_,k in layer_cases if k=='bad') + 4
-    n_soft = len(soft) + sum(1 for _,_,k in layer_cases if k=='soft')
-    print('ok', n_bad, 'reject', n_soft, 'no-crash')
+    test_full_model_cases()
+    print(f"ok {counts['bad']} reject {counts['soft']} no-crash")
 
 if __name__ == '__main__':
     main()
