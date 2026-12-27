@@ -43,14 +43,20 @@ text_prompt:
     mov     x23, xzr                   /* total tokens */
 
     cbnz    w22, .Lraw_encode
+    mov     w22, w15                  /* bpe_encode clobbers w15 */
 
     /* optional system prompt (LFM3 + Qwen3) */
     adrl    x8, g_system
     ldr     x8, [x8]
     cbz     x8, .Lno_sys
     /* emit <|im_start|>system\n */
-    cbnz    w15, .Lsys_lfm3
+    cmp     w22, #ARCH_QWEN35
+    b.eq    .Lsys_qwen35
+    cbnz    w22, .Lsys_lfm3
     adr     x9, Lqwen3_system
+    b       .Lsys_hdr
+.Lsys_qwen35:
+    adr     x9, Lqwen35_system
     b       .Lsys_hdr
 .Lsys_lfm3:
     adr     x9, Llfm3_system
@@ -77,8 +83,13 @@ text_prompt:
     add     x21, x21, x0, lsl #2
     add     x23, x23, x0
     /* emit <|im_end|>\n */
-    cbnz    w15, .Lsys_end_lfm3
+    cmp     w22, #ARCH_QWEN35
+    b.eq    .Lsys_end_qwen35
+    cbnz    w22, .Lsys_end_lfm3
     adr     x9, Lqwen3_im_end
+    b       .Lsys_end
+.Lsys_end_qwen35:
+    adr     x9, Lqwen35_im_end
     b       .Lsys_end
 .Lsys_end_lfm3:
     adr     x9, Llfm3_im_end
@@ -89,9 +100,20 @@ text_prompt:
     add     x23, x23, #2
 
 .Lno_sys:
-    cbnz    w15, .Llfm3_prompt
+    cmp     w22, #ARCH_QWEN35
+    b.eq    .Lqwen35_prompt
+    cbnz    w22, .Llfm3_prompt
     /* Qwen3: <|im_start|>user\n */
     adr     x8, Luser
+    ldp     w9, w10, [x8]
+    ldr     w11, [x8, #8]
+    stp     w9, w10, [x21]
+    str     w11, [x21, #8]
+    add     x21, x21, #12
+    add     x23, x23, #3
+    b       .Ldo_encode
+.Lqwen35_prompt:
+    adr     x8, Lqwen35_user
     ldp     w9, w10, [x8]
     ldr     w11, [x8, #8]
     stp     w9, w10, [x21]
@@ -121,9 +143,19 @@ text_prompt:
     add     x21, x21, x4, lsl #2
     add     x23, x23, x4
     /* tail */
-    cbnz    w15, .Llfm3_tail
+    cmp     w22, #ARCH_QWEN35
+    b.eq    .Lqwen35_tail
+    cbnz    w22, .Llfm3_tail
     adr     x8, Lassistant
     mov     w9, #9
+    b       .Lbpe_tail
+.Lqwen35_tail:
+    adr     x8, Lqwen35_assistant
+    mov     w9, #9
+    adrl    x10, g_think
+    ldr     x10, [x10]
+    cbz     x10, .Lbpe_tail
+    mov     w9, #5
     b       .Lbpe_tail
 .Llfm3_tail:
     adr     x8, Llfm3_assistant
@@ -140,7 +172,8 @@ text_prompt:
     subs    w9, w9, #1
     b.ne    .Lbpe_tail_copy
     /* LFM3 default: append <think></think> unless --think */
-    cbz     w15, .Ltail_done
+    cmp     w22, #ARCH_LFM3
+    b.ne    .Ltail_done
     adrl    x8, g_think
     ldr     x8, [x8]
     cbnz    x8, .Ltail_done
@@ -211,8 +244,14 @@ text_chat_turn:
     /* need header + tail + nothink room */
     cmp     x24, #24
     b.lo    .Lct_fail
+    cmp     w22, #ARCH_QWEN35
+    b.eq    .Lct_qwen35
     cbnz    w22, .Lct_lfm3
     adr     x8, Lqwen3_user_turn
+    mov     w9, #4
+    b       .Lct_hdr
+.Lct_qwen35:
+    adr     x8, Lqwen35_user_turn
     mov     w9, #4
     b       .Lct_hdr
 .Lct_lfm3:
@@ -234,9 +273,19 @@ text_chat_turn:
     cbz     x0, .Lct_fail
     add     x21, x21, x0, lsl #2
     add     x23, x23, x0
+    cmp     w22, #ARCH_QWEN35
+    b.eq    .Lct_qwen35_tail
     cbnz    w22, .Lct_lfm3_tail
     adr     x8, Lassistant
     mov     w9, #9
+    b       .Lct_tail
+.Lct_qwen35_tail:
+    adr     x8, Lqwen35_assistant
+    mov     w9, #9
+    adrl    x10, g_think
+    ldr     x10, [x10]
+    cbz     x10, .Lct_tail
+    mov     w9, #5
     b       .Lct_tail
 .Lct_lfm3_tail:
     adr     x8, Llfm3_assistant
@@ -251,7 +300,8 @@ text_chat_turn:
     add     x23, x23, #1
     subs    w9, w9, #1
     b.ne    .Lct_tail_copy
-    cbz     w22, .Lct_done
+    cmp     w22, #ARCH_LFM3
+    b.ne    .Lct_done
     adrl    x8, g_think
     ldr     x8, [x8]
     cbnz    x8, .Lct_done
@@ -395,5 +445,10 @@ Llfm3_assistant: .long 124900, 207, 124899, 63514, 207
 Llfm3_nothink: .long 124901, 124902
 /* Qwen3: \n<|im_start|>user\n (im_end already emitted as EOS) */
 Lqwen3_user_turn: .long 198, 151644, 872, 198
+Lqwen35_system: .long 248045, 8678, 198
+Lqwen35_im_end: .long 248046, 198
+Lqwen35_user: .long 248045, 846, 198
+Lqwen35_assistant: .long 248046, 198, 248045, 74455, 198, 248068, 271, 248069, 271
+Lqwen35_user_turn: .long 198, 248045, 846, 198
 /* LFM3: \n<|im_start|>user\n (im_end already emitted as EOS) */
 Llfm3_user_turn: .long 207, 124899, 5922, 207

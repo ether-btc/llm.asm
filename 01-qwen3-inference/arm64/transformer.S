@@ -939,28 +939,43 @@ transformer_forward:
     ret
     .endif
 .tf_qwen35:
-    /* Qwen3.5 forward (P2 scaffold). */
+    /* Qwen3.5 forward: scalar token loop (prefill + decode). */
+    stp     x29, x30, [sp, #-64]!
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    mov     x19, x0                         /* ids_ptr / token */
+    mov     x20, x1                         /* pos */
+    mov     x21, x2                         /* compute_logits */
     .ifdef PREFILL
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
-    mov     x3, x2                          /* compute_logits */
-    mov     x2, x1                          /* pos */
-    ldr     w1, [x0]                        /* first token only for scaffold */
-    adrl    x0, g_ctx
-    bl      qwen35_forward
-    ldp     x29, x30, [sp], #16
-    ret
+    mov     x22, x3                         /* count */
     .else
-    mov     x3, x2
-    mov     x2, x1
-    mov     x1, x0
-    adrl    x0, g_ctx
-    stp     x29, x30, [sp, #-16]!
-    mov     x29, sp
-    bl      qwen35_forward
-    ldp     x29, x30, [sp], #16
-    ret
+    mov     x22, #1
     .endif
+    mov     x23, xzr                        /* i */
+.tf_q35_loop:
+    cmp     x23, x22
+    b.hs    .tf_q35_done
+    .ifdef PREFILL
+    ldr     w1, [x19, x23, lsl #2]
+    .else
+    mov     w1, w19
+    .endif
+    add     x2, x20, x23                    /* pos+i */
+    add     x9, x23, #1
+    cmp     x9, x22
+    cset    w9, eq
+    and     w3, w21, w9                     /* compute_logits on last */
+    adrl    x0, g_ctx
+    bl      qwen35_forward
+    add     x23, x23, #1
+    b       .tf_q35_loop
+.tf_q35_done:
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
 .tf_qwen3:
     stp     x19, x20, [sp, #-TF_FRAME]!
     stp     x21, x22, [sp, #16]

@@ -94,10 +94,22 @@ qwen35_model_init:
     str     w9, [x19, #CTX_HEAD_DIM]
     str     w25, [x19, #CTX_VOCAB_SIZE]
     /* max_seq */
+    ldr     w26, [x20, #HDR_MAX_SEQ_LEN]
     mov     x9, x26
     cbz     x22, 1f
     mov     x9, x22
-1:  str     x9, [x19, #CTX_MAX_SEQ]
+    .ifdef TEXT
+    adrp    x10, g_chat
+    add     x10, x10, :lo12:g_chat
+    ldr     x10, [x10]
+    cbz     x10, 1f
+    mov     x9, x26
+    .endif
+1:  /* cap to 64 for bring-up (saves arena/KV) */
+    mov     x10, #64
+    cmp     x9, x10
+    csel    x9, x10, x9, hi
+    str     x9, [x19, #CTX_MAX_SEQ]
     /* eos (shared ctx) */
     ldr     w9, [x20, #HDR_EOS_1]
     str     x9, [x19, #CTX_EOS_1]
@@ -212,6 +224,17 @@ qwen35_model_init:
     add     w9, w9, w9
     add     w9, w9, w10              /* conv_channels */
     str     w9, [x19, #Q35_CTX_CONV_CH]
+    /* fp16 scales (v3 exporter sets flag; v2+ always fp16) */
+    ldr     w10, [x20, #HDR_FLAGS]
+    tst     w10, #HDR_FLAG_FP16_SCALES
+    cset    w11, ne
+    ldr     w10, [x20, #HDR_VERSION]
+    cmp     w10, #ASMBIN_VERSION_V2
+    b.lo    2f
+    mov     w11, #1
+2:  str     w11, [x19, #CTX_FP16_SCALES]
+    ldr     w10, [x19, #Q35_CTX_Z_DIM]
+    add     w9, w9, w10              /* + z_dim for qkvz proj */
     uxtw    x9, w9
     lsl     x9, x9, #2
     add     x9, x9, #63
@@ -241,6 +264,13 @@ qwen35_model_init:
     and     x9, x9, #-64
     mov     x10, x27; add x27, x27, x9; str x10, [x19, #Q35_CTX_BUF_COS]
     mov     x10, x27; add x27, x27, x9; str x10, [x19, #Q35_CTX_BUF_SIN]
+    /* inv_freq is f64 */
+    ldr     w9, [x19, #Q35_CTX_ROT_DIM]
+    lsr     w9, w9, #1
+    uxtw    x9, w9
+    lsl     x9, x9, #3
+    add     x9, x9, #63
+    and     x9, x9, #-64
     mov     x10, x27; add x27, x27, x9; str x10, [x19, #Q35_CTX_BUF_INV_FREQ]
 
     /* work_a/work_b 64KB each */
@@ -656,12 +686,17 @@ qwen35_forward:
 
     /* MLP gate_up: M=2*hidden, K=dim */
     ldr     x26, [sp, #QF_LP]
+    ldr     x0, [x19, #Q35_CTX_BUF_XN]
+    ldr     w1, [x19, #CTX_DIM]
+    ldr     x2, [x19, #Q35_CTX_WORK_A]
+    bl      quantize_x_q8_0
+    ldr     x26, [sp, #QF_LP]
     ldr     x0, [x26, #Q35_LM_SLOTS + 4*8]
-    ldr     x1, [x19, #Q35_CTX_BUF_XN]
+    ldr     x1, [x19, #Q35_CTX_WORK_A]
     ldr     x2, [x19, #Q35_CTX_BUF_UP]
-    ldr     w4, [x19, #CTX_DIM]
+    ldr     w4, [x19, #CTX_DIM]              /* K */
     ldr     w3, [x19, #CTX_HIDDEN_DIM]
-    lsl     w3, w3, #1
+    lsl     w3, w3, #1                       /* M */
     bl      matmul_q4_0
     /* silu(gate)*up */
     ldr     w4, [x19, #CTX_HIDDEN_DIM]
@@ -672,19 +707,25 @@ qwen35_forward:
 1:  cbz     w2, 2f
     ldr     s0, [x0]
     ldr     s1, [x1], #4
+    fmov    s16, s0
     bl      .qf_sigmoid_s0
-    fmul    s0, s0, s2
+    fmul    s0, s16, s2
     fmul    s0, s0, s1
     str     s0, [x0], #4
     sub     w2, w2, #1
     b       1b
 2:
+    /* down_proj needs quantized gate*up */
+    ldr     w1, [x19, #CTX_HIDDEN_DIM]
+    ldr     x0, [x19, #Q35_CTX_BUF_UP]
+    ldr     x2, [x19, #Q35_CTX_WORK_A]
+    bl      quantize_x_q8_0
     ldr     x26, [sp, #QF_LP]
     ldr     x0, [x26, #Q35_LM_SLOTS + 5*8]
-    ldr     x1, [x19, #Q35_CTX_BUF_UP]
+    ldr     x1, [x19, #Q35_CTX_WORK_A]
     ldr     x2, [x19, #Q35_CTX_BUF_TMP]
-    ldr     w4, [x19, #CTX_HIDDEN_DIM]
-    ldr     w3, [x19, #CTX_DIM]
+    ldr     w4, [x19, #CTX_HIDDEN_DIM]       /* K */
+    ldr     w3, [x19, #CTX_DIM]              /* M */
     bl      matmul_q4_0
     ldr     x0, [x19, #Q35_CTX_BUF_X]
     ldr     x1, [x19, #Q35_CTX_BUF_TMP]
@@ -889,8 +930,12 @@ qwen35_forward:
     mov     x29, sp
     /* expects x19=ctx, x26=layer_meta */
     /* qkv+gate proj: mixed = W_proj(xn), M=q_dim+kv_dim+kv_dim+q_dim */
+    ldr     x0, [x19, #Q35_CTX_BUF_XN]
+    ldr     w1, [x19, #CTX_DIM]
+    ldr     x2, [x19, #Q35_CTX_WORK_A]
+    bl      quantize_x_q8_0
     ldr     x0, [x26, #Q35_LM_SLOTS + 2*8]
-    ldr     x1, [x19, #Q35_CTX_BUF_XN]
+    ldr     x1, [x19, #Q35_CTX_WORK_A]
     ldr     x2, [x19, #Q35_CTX_BUF_MIXED]
     ldr     w4, [x19, #CTX_DIM]              /* K */
     ldr     w3, [x19, #Q35_CTX_Q_DIM]        /* M */
@@ -952,7 +997,8 @@ qwen35_forward:
 1:  cmp     w22, w20
     b.hs    2f
     ldr     x0, [x19, #Q35_CTX_BUF_Q]
-    umaddl  x0, w22, w21, x0
+    umull   x9, w22, w21
+    add     x0, x0, x9, lsl #2
     mov     x1, x0
     ldr     x2, [x26, #Q35_LM_SLOTS + 6*8]
     mov     w3, w21
@@ -970,7 +1016,8 @@ qwen35_forward:
 1:  cmp     w22, w20
     b.hs    2f
     ldr     x0, [x19, #Q35_CTX_BUF_K]
-    umaddl  x0, w22, w21, x0
+    umull   x9, w22, w21
+    add     x0, x0, x9, lsl #2
     mov     x1, x0
     ldr     x2, [x26, #Q35_LM_SLOTS + 7*8]
     mov     w3, w21
@@ -994,7 +1041,8 @@ qwen35_forward:
     cmp     w22, w20
     b.hs    .qf_rope_q_done
     ldr     x0, [x19, #Q35_CTX_BUF_Q]
-    umaddl  x0, w22, w21, x0        /* head ptr */
+    umull   x9, w22, w21
+    add     x0, x0, x9, lsl #2        /* head ptr */
     mov     w10, wzr
 .qf_rope_q_dim:
     cmp     w10, w24
@@ -1030,7 +1078,8 @@ qwen35_forward:
     cmp     w22, w20
     b.hs    .qf_rope_k_done
     ldr     x0, [x19, #Q35_CTX_BUF_K]
-    umaddl  x0, w22, w21, x0
+    umull   x9, w22, w21
+    add     x0, x0, x9, lsl #2
     mov     w10, wzr
 .qf_rope_k_dim:
     cmp     w10, w24
@@ -1114,7 +1163,8 @@ qwen35_forward:
     fmov    s16, w10                        /* -inf */
     /* pass 1: scores into BUF_TMP as f32[pos+1] */
     ldr     x0, [x19, #Q35_CTX_BUF_Q]
-    umaddl  x0, w24, w23, x0               /* q_h */
+    umull   x9, w24, w23
+    add     x0, x0, x9, lsl #2               /* q_h */
     mov     x27, xzr                        /* t */
 .qf_score_loop:
     cmp     x27, x28
@@ -1182,7 +1232,8 @@ qwen35_forward:
     add     x10, x10, x12                   /* V[t,kv_h] */
     /* att_out[h] += w * v */
     ldr     x11, [x19, #Q35_CTX_BUF_ATT]
-    umaddl  x11, w24, w23, x11
+    umull   x12, w24, w23
+    add     x11, x11, x12, lsl #2
     mov     w12, w23
 7:  cbz     w12, 8f
     ldr     s1, [x11]
@@ -1214,8 +1265,14 @@ qwen35_forward:
     /* o_proj */
     add     x9, x29, #64
     ldr     x26, [x9, #QF_LP]
+    ldr     x0, [x19, #Q35_CTX_BUF_ATT]
+    ldr     w1, [x19, #Q35_CTX_Q_DIM]
+    ldr     x2, [x19, #Q35_CTX_WORK_A]
+    bl      quantize_x_q8_0
+    add     x9, x29, #64
+    ldr     x26, [x9, #QF_LP]
     ldr     x0, [x26, #Q35_LM_SLOTS + 3*8]
-    ldr     x1, [x19, #Q35_CTX_BUF_ATT]
+    ldr     x1, [x19, #Q35_CTX_WORK_A]
     ldr     x2, [x19, #Q35_CTX_BUF_TMP]
     ldr     w4, [x19, #Q35_CTX_Q_DIM]        /* K */
     ldr     w3, [x19, #CTX_DIM]              /* M */
@@ -1246,9 +1303,15 @@ qwen35_forward:
     add     x9, x29, #64
     ldr     x26, [x9, #QF_LP]
 
-    /* mixed = W_qkv(xn) -> conv_channels */
+    /* mixed = W_qkvz(xn) -> [qkv(conv_ch) | z(z_dim)] */
+    ldr     x0, [x19, #Q35_CTX_BUF_XN]
+    ldr     w1, [x19, #CTX_DIM]
+    ldr     x2, [x19, #Q35_CTX_WORK_A]
+    bl      quantize_x_q8_0
+    add     x9, x29, #64
+    ldr     x26, [x9, #QF_LP]                 /* reload layer meta */
     ldr     x0, [x26, #Q35_LM_SLOTS + 2*8]
-    ldr     x1, [x19, #Q35_CTX_BUF_XN]
+    ldr     x1, [x19, #Q35_CTX_WORK_A]
     ldr     x2, [x19, #Q35_CTX_BUF_MIXED]
     ldr     w4, [x19, #CTX_DIM]              /* K */
     ldr     w3, [x19, #Q35_CTX_CONV_CH]      /* M */
@@ -1307,18 +1370,17 @@ qwen35_forward:
     sub     w9, w23, #1
     cmp     w25, w9
     b.hs    .qf_conv_last
-    umaddl  x10, w25, w22, x20
-    ldr     s1, [x10, w24, uxtw #2]
-    umaddl  x10, w25, w22, x21
-    ldr     s2, [x10, w24, uxtw #2]
+    madd    w10, w25, w22, w24
+    ldr     s1, [x20, w10, uxtw #2]
+    ldr     s2, [x21, w10, uxtw #2]
     fmadd   s0, s1, s2, s0
     add     w25, w25, #1
     b       .qf_conv_tap
 .qf_conv_last:
     ldr     x10, [x19, #Q35_CTX_BUF_TMP]     /* original mixed */
     ldr     s1, [x10, w24, uxtw #2]
-    umaddl  x10, w25, w22, x21
-    ldr     s2, [x10, w24, uxtw #2]
+    madd    w10, w25, w22, w24
+    ldr     s2, [x21, w10, uxtw #2]
     fmadd   s0, s1, s2, s0
     bl      .qf_silu_s0
     ldr     x10, [x19, #Q35_CTX_BUF_MIXED]
@@ -1336,8 +1398,10 @@ qwen35_forward:
     b.hs    .qf_conv_shift_last
     /* dst row (j-1) <- src row j */
     sub     w9, w25, #1
-    umaddl  x10, w9, w22, x20               /* dst */
-    umaddl  x11, w25, w22, x20              /* src */
+    umull   x10, w9, w22
+    add     x10, x20, x10, lsl #2           /* dst */
+    umull   x11, w25, w22
+    add     x11, x20, x11, lsl #2           /* src */
     mov     w12, w22
     mov     x0, x11
     mov     x1, x10
@@ -1348,7 +1412,8 @@ qwen35_forward:
 .qf_conv_shift_last:
     /* last row = original mixed from TMP */
     sub     w9, w23, #1
-    umaddl  x1, w9, w22, x20
+    umull   x1, w9, w22
+    add     x1, x20, x1, lsl #2
     ldr     x0, [x19, #Q35_CTX_BUF_TMP]
     mov     w2, w22
     bl      .qf_copy_f32
@@ -1378,7 +1443,8 @@ qwen35_forward:
 .qf_qnorm2:
     cmp     w10, w20
     b.hs    .qf_qnorm2_done
-    umaddl  x11, w10, w21, x25
+    umull   x11, w10, w21
+    add     x11, x25, x11, lsl #2
     bl      .qf_l2norm_head              /* x11=head ptr, w21=dim */
     /* scale by 1/sqrt(d) */
     /* 1/sqrt(128)=0.08838834764831845 */
@@ -1402,7 +1468,8 @@ qwen35_forward:
 .qf_knorm2:
     cmp     w10, w20
     b.hs    .qf_knorm2_done
-    umaddl  x11, w10, w21, x26
+    umull   x11, w10, w21
+    add     x11, x26, x11, lsl #2
     bl      .qf_l2norm_head
     add     w10, w10, #1
     b       .qf_knorm2
@@ -1432,10 +1499,11 @@ qwen35_forward:
     ldr     x11, [x28, #Q35_LM_SLOTS + 8*8]  /* dt_bias */
     ldr     s2, [x11, w10, uxtw #2]
     fadd    s1, s1, s2
-    /* softplus(s1) -> s1 */
-    fmov    s3, s0
+    /* softplus(s1) -> s0; save negExpA across call */
+    str     s0, [sp, #56]
     fmov    s0, s1
     bl      .qf_softplus_s0
+    ldr     s3, [sp, #56]
     fmul    s0, s3, s0                       /* g (negative) */
     /* exp(g) */
     bl      .qf_exp_s0
@@ -1449,7 +1517,8 @@ qwen35_forward:
 
     /* S_h pointer */
     mul     w11, w21, w23
-    umaddl  x11, w10, w11, x22              /* S_h = S + h*d_k*d_v */
+    umull   x11, w10, w11
+    add     x11, x22, x11, lsl #2           /* S_h = S + h*d_k*d_v */
 
     /* decay S_h *= exp(g) */
     mul     w12, w21, w23
@@ -1466,13 +1535,15 @@ qwen35_forward:
     ldr     w9, [sp, #40]                   /* ratio */
     udiv    w12, w10, w9                    /* k_head = h / ratio */
     /* k_ptr, v_ptr, q_ptr */
-    umaddl  x13, w12, w21, x26              /* k_h (in convolved mixed k section) */
-    umaddl  x14, w10, w23, x27              /* v_h */
-    umaddl  x15, w12, w21, x25              /* q_h */
+    umull   x13, w12, w21
+    add     x15, x25, x13, lsl #2           /* q_h */
+    add     x13, x26, x13, lsl #2           /* k_h */
+    umull   x14, w10, w23
+    add     x14, x27, x14, lsl #2           /* v_h */
 
     /* kv = S_h^T @ k_h  => kv[j] = sum_i S_h[i*d_v + j] * k_h[i] */
-    /* use BUF_ATT as kv temp (size q_dim >= d_v) */
-    ldr     x16, [x19, #Q35_CTX_BUF_ATT]
+    /* Keep temporary kv separate from outputs of earlier heads. */
+    ldr     x16, [x19, #Q35_CTX_WORK_B]
     mov     w6, wzr                         /* j */
 .qf_kv_j:
     cmp     w6, w23
@@ -1584,7 +1655,8 @@ qwen35_forward:
     mov     x13, x11
     mov     x14, x22
     ldr     x15, [x19, #Q35_CTX_BUF_Z]
-    umaddl  x15, w23, w21, x15
+    umull   x9, w23, w21
+    add     x15, x15, x9, lsl #2
 3:  cbz     w12, 4f
     ldr     s0, [x13]
     fmul    s0, s0, s16
@@ -1592,19 +1664,22 @@ qwen35_forward:
     fmul    s0, s0, s1
     ldr     s4, [x15], #4                   /* z */
     /* silu(z) = z * sigmoid(z) */
-    stp     x11, x13, [sp, #-48]!
+    stp     x11, x13, [sp, #-64]!
     stp     x14, x15, [sp, #16]
     str     w12, [sp, #32]
     str     x22, [sp, #40]
-    fmov    s5, s0                          /* save normed*weight */
+    str     s4, [sp, #48]
+    str     s0, [sp, #52]                   /* save normed*weight */
     fmov    s0, s4
     bl      .qf_sigmoid_s0                  /* s2 = sigmoid(z) */
+    ldr     s4, [sp, #48]
+    ldr     s5, [sp, #52]
     fmul    s4, s4, s2                      /* silu(z) */
     fmul    s0, s5, s4
     ldr     x22, [sp, #40]
     ldr     w12, [sp, #32]
     ldp     x14, x15, [sp, #16]
-    ldp     x11, x13, [sp], #48
+    ldp     x11, x13, [sp], #64
     str     s0, [x13], #4
     sub     w12, w12, #1
     b       3b
@@ -1615,8 +1690,14 @@ qwen35_forward:
     /* out_proj: TMP = W_out(BUF_ATT) */
     add     x9, x29, #64
     ldr     x26, [x9, #QF_LP]
+    ldr     x0, [x19, #Q35_CTX_BUF_ATT]
+    ldr     w1, [x19, #Q35_CTX_Z_DIM]
+    ldr     x2, [x19, #Q35_CTX_WORK_A]
+    bl      quantize_x_q8_0
+    add     x9, x29, #64
+    ldr     x26, [x9, #QF_LP]
     ldr     x0, [x26, #Q35_LM_SLOTS + 3*8]
-    ldr     x1, [x19, #Q35_CTX_BUF_ATT]
+    ldr     x1, [x19, #Q35_CTX_WORK_A]
     ldr     x2, [x19, #Q35_CTX_BUF_TMP]
     ldr     w4, [x19, #Q35_CTX_Z_DIM]        /* K = n_v*d_v */
     ldr     w3, [x19, #CTX_DIM]              /* M */
@@ -1659,11 +1740,12 @@ qwen35_forward:
 
 /* silu(s0)->s0 clobbers s2-s4,w3,w4,x30 */
 .qf_silu_s0:
-    stp     x29, x30, [sp, #-16]!
-    fmov    s4, s0
+    stp     x29, x30, [sp, #-32]!
+    str     s0, [sp, #16]
     bl      .qf_sigmoid_s0
+    ldr     s4, [sp, #16]
     fmul    s0, s4, s2
-    ldp     x29, x30, [sp], #16
+    ldp     x29, x30, [sp], #32
     ret
 
 /* matmul_f32(W=x0[M,K], x=x1[K], out=x2[M], K=w3, M=w4) */

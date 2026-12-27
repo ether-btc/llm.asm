@@ -408,6 +408,10 @@ decode:
     movk    x8, #0x2, lsl #16
     cmp     x27, x8
     b.eq    .Lstop_token
+    movz    x8, #0xc8ed
+    movk    x8, #0x3, lsl #16          /* Qwen3.5 im_start: 248045 */
+    cmp     x27, x8
+    b.eq    .Lstop_token
     /* think state tracking */
     movz    x8, #0xE7E5
     movk    x8, #0x1, lsl #16
@@ -423,6 +427,14 @@ decode:
     b.eq    .Lthink_close_tok
     movz    x8, #0x5074
     movk    x8, #0x2, lsl #16
+    cmp     x27, x8
+    b.eq    .Lthink_close_tok
+    movz    x8, #0xc904
+    movk    x8, #0x3, lsl #16          /* Qwen3.5 think start: 248068 */
+    cmp     x27, x8
+    b.eq    .Lthink_open_tok
+    movz    x8, #0xc905
+    movk    x8, #0x3, lsl #16          /* Qwen3.5 think end: 248069 */
     cmp     x27, x8
     b.eq    .Lthink_close_tok
     b       .Lthink_count
@@ -488,8 +500,9 @@ decode:
     cmp     x26, x22
     b.hs    .Ldone
     .ifdef PREFILL
-    str     w27, [x19]                  /* prompt storage is now free */
-    mov     x0, x19
+    sub     x0, x26, #1
+    add     x0, x23, x0
+    add     x0, x19, x0, lsl #2         /* generated token already stored */
     mov     x3, #1
     .else
     mov     x0, x27
@@ -755,9 +768,10 @@ decode:
     b.hs    .Lchat_ctx_full
     address x20, g_ctx
     ldr     x12, [x20, #CTX_MAX_SEQ]
-    sub     x12, x12, #1
-    cmp     x11, x12
-    b.hs    .Lchat_ctx_full
+    add     x13, x11, x22
+    sub     x13, x13, #1
+    cmp     x13, x12
+    b.hi    .Lchat_ctx_full
     mov     x23, x11
     mov     x26, xzr                  /* reset gen count */
     address x8, g_in_think
@@ -1244,6 +1258,7 @@ g_rep_pen: .quad 0          /* repeat penalty * 100, 0=disabled */
 g_max_think: .quad 0        /* max tokens inside think block, 0=disabled */
 g_think_count: .quad 0      /* counter */
 g_in_think: .quad 0         /* state */
+    .globl g_chat
 g_chat: .quad 0             /* multi-turn chat mode */
 g_init_prompt_len: .quad 0
     .globl g_think
