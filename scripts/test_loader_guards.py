@@ -161,6 +161,16 @@ def read_layer_cases():
     cases.append(('layer_payload_flip', b, 'soft'))
     return cases
 
+def test_scan_end():
+    p = tmp('scan_end.asmbin')
+    subprocess.check_call(['cp', '--reflink=auto', GOOD, p])
+    with open(p, 'r+b') as f:
+        f.seek(16); f.write(struct.pack('<I', 23))  # fewer layers => cursor ends before off_final_norm
+    rc, out = run(p)
+    os.unlink(p)
+    assert rc != 0, ('scan_end', rc, out[:200])
+    assert b'GEN_TOKENS:' not in out, ('scan_end', out[:200])
+
 def main():
     assert os.path.exists(BIN), BIN
     assert os.path.exists(GOOD), GOOD
@@ -173,7 +183,8 @@ def main():
     layer_cases = read_layer_cases()
     for name, b, kind in layer_cases:
         (expect_bad if kind == 'bad' else expect_no_crash)(name, b)
-    n_bad = len(bad) + len(bad2) + sum(1 for _,_,k in layer_cases if k=='bad')
+    test_scan_end()
+    n_bad = len(bad) + len(bad2) + sum(1 for _,_,k in layer_cases if k=='bad') + 1
     n_soft = len(soft) + sum(1 for _,_,k in layer_cases if k=='soft')
     print('ok', n_bad, 'reject', n_soft, 'no-crash')
 

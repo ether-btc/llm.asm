@@ -566,6 +566,12 @@ lfm3_model_init:
     sub     x6, x6, #1
     b       .lmi_scan
 .lmi_scan_done:
+    /* layers must end exactly at final_norm */
+    ldr     x28, [x19, #CTX_MMAP_BASE]
+    ldr     x3, [x20, #LFM3_HDR_OFF_FINAL_NORM]
+    add     x28, x28, x3
+    cmp     x5, x28
+    b.ne    .lmi_bad
     /* layer meta */
     mov     x27, #LFM3_LM_SIZE
     mul     x27, x27, x13
