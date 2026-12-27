@@ -127,6 +127,15 @@ def mutate_prefix_bytes(prefix):
             b = bytearray(prefix)
             struct.pack_into('<Q', b, tok + field, 0)
             bad.append((f'tokzero_{name}', b))
+        # non-monotonic offsets table
+        offsets_off = struct.unpack_from('<Q', prefix, tok + 8)[0]
+        if tok + offsets_off + 16 <= len(prefix):
+            b = bytearray(prefix)
+            struct.pack_into('<I', b, tok + offsets_off + 4*4, 0x10000000)
+            bad.append(('tok_offsets_nonmono', b))
+            b = bytearray(prefix)
+            struct.pack_into('<I', b, tok + offsets_off + 2*4, 0)
+            bad.append(('tok_offsets_decrease', b))
     return bad, soft
 
 def read_layer_cases():

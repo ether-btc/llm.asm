@@ -285,6 +285,21 @@ lfm3_model_init:
     b.cs    .lmi_bad
     cmp     x11, x28
     b.hi    .lmi_bad
+    /* offsets must be monotonic; last <= bytes room */
+    sub     x15, x28, x12            /* bytes room (tok-rel max - bytes_off) */
+    ldr     w14, [x13]               /* prev = offsets[0] */
+    mov     x11, #0
+    ldr     x16, [x19, #CTX_VOCAB_SIZE]
+.lmi_tok_offs:
+    add     x11, x11, #1
+    ldr     w17, [x13, x11, lsl #2]
+    cmp     w17, w14
+    b.lo    .lmi_bad
+    mov     w14, w17
+    cmp     x11, x16
+    b.lo    .lmi_tok_offs
+    cmp     x14, x15
+    b.hi    .lmi_bad
     ldr     x13, [x19, #CTX_N_LAYERS]
     ldr     x14, [x19, #CTX_N_HEADS]
     ldr     x10, [x23, #LFM3_TOKH_HT]
