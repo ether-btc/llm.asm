@@ -23,7 +23,7 @@ worker_slots:
 slots:  .skip SLOT * (MAX_THREADS - 1)
 
     .text
-    .global start_workers, __wrap_matmul_q8_0_range
+    .global start_workers, __wrap_matmul_q8_0_range, __wrap_matmul_q4_0_range
 
 /* x0 = total threads, 0 for default. Returns 0 or a negative syscall error.
  * Clobbers x0-x12. Failure is fatal to the request, including partial startup.
@@ -178,5 +178,70 @@ __wrap_matmul_q8_0_range:
 .Lcomplete:
     cmp     x19, x9
     b.ne    .Ljoin
+    ldp     x19, x30, [sp], #48
+    ret
+
+/* Same split as q8 range. Args x0-x5 = W,qx,out,K,first,end. */
+__wrap_matmul_q4_0_range:
+    adr     x7, count
+    ldr     x7, [x7]
+    cbz     x7, __real_matmul_q4_0_range
+    cmp     x5, x4
+    b.ls    __real_matmul_q4_0_range
+    sub     x9, x5, x4
+    add     x10, x7, #1
+    udiv    x9, x9, x10
+    cmp     x9, #32
+    b.lo    __real_matmul_q4_0_range
+    stp     x19, x30, [sp, #-48]!
+    stp     x0, x1, [sp, #16]
+    stp     x2, x3, [sp, #32]
+    adr     x19, slots
+    adr     x11, __real_matmul_q4_0_range
+    mov     x12, xzr
+.Lq4_publish:
+    add     x10, x4, x9
+    stp     x0, x1, [x19, #8]
+    stp     x2, x3, [x19, #24]
+    stp     x4, x10, [x19, #40]
+    stp     x6, x12, [x19, #56]
+    str     x11, [x19, #72]
+    mov     x4, x10
+    mov     w10, #1
+.Lq4_exchange:
+    ldaxr   w11, [x19]
+    stlxr   w12, w10, [x19]
+    cbnz    w12, .Lq4_exchange
+    cmp     w11, #2
+    b.ne    .Lq4_next
+    mov     x0, x19
+    mov     x1, #FUTEX_WAKE_PRIVATE
+    mov     x2, #1
+    mov     x8, #SYS_futex
+    svc     #0
+    ldp     x0, x1, [sp, #16]
+    ldp     x2, x3, [sp, #32]
+.Lq4_next:
+    add     x19, x19, #SLOT
+    subs    x7, x7, #1
+    b.ne    .Lq4_publish
+    bl      __real_matmul_q4_0_range
+    adr     x9, slots
+.Lq4_join:
+    sub     x19, x19, #SLOT
+    mov     w10, #4096
+.Lq4_poll:
+    ldar    w11, [x19]
+    cmp     w11, #1
+    b.ne    .Lq4_complete
+    subs    w10, w10, #1
+    b.ne    .Lq4_poll
+    mov     x8, #SYS_sched_yield
+    svc     #0
+    mov     w10, #4096
+    b       .Lq4_poll
+.Lq4_complete:
+    cmp     x19, x9
+    b.ne    .Lq4_join
     ldp     x19, x30, [sp], #48
     ret

@@ -3,7 +3,7 @@
  * scales. A group of 32 bytes stores the low block first, then the high.
  * K is nonzero and divisible by 64. */
     .text
-    .global matmul_q4_0, dequant_row_q4_0
+    .global matmul_q4_0, matmul_q4_0_range, dequant_row_q4_0
 
     .macro unpack_pair
     ldp     q0, q1, [x9], #32
@@ -74,6 +74,22 @@ dequant_row_q4_0:
     addv    s6, v6.4s
     mov     v18.s[\lane], v6.s[0]
     .endm
+
+/* matmul_q4_0_range(W, q8_x, out, K, first, end)
+ * x0=W x1=in x2=out x3=K x4=first x5=end. Computes rows [first,end). */
+matmul_q4_0_range:
+    cmp     x4, x5
+    b.hs    .Lq4r_done
+    lsr     x7, x3, #1
+    add     x7, x7, x3, lsr #4      /* row stride = K/2 + K/16 */
+    madd    x0, x4, x7, x0
+    add     x2, x2, x4, lsl #2
+    sub     x6, x5, x4              /* rows */
+    mov     x4, x3                  /* K */
+    mov     x3, x6                  /* rows */
+    b       matmul_q4_0
+.Lq4r_done:
+    ret
 
 matmul_q4_0:
     cbz     x3, .Ldone

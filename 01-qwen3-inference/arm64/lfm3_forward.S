@@ -1201,12 +1201,13 @@ lfm3_q4_matmul:
     mov     x1, x23
     ldr     x2, [x24, #CTX_BUF_XQ]
     bl      quantize_x_q8_0
-    mov     x0, x19
-    ldr     x1, [x24, #CTX_BUF_XQ]
-    mov     x2, x21
-    mov     x3, x22
-    mov     x4, x23
-    bl      matmul_q4_0
+    mov     x0, x19                  /* W */
+    ldr     x1, [x24, #CTX_BUF_XQ]   /* q8 */
+    mov     x2, x21                  /* out */
+    mov     x3, x23                  /* K */
+    mov     x5, x22                  /* end = rows */
+    mov     x4, #0                   /* first */
+    bl      matmul_q4_0_range
     ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
