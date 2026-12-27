@@ -105,8 +105,8 @@ qwen35_model_init:
     cbz     x10, 1f
     mov     x9, x26
     .endif
-1:  /* cap to 64 for bring-up (saves arena/KV) */
-    mov     x10, #64
+1:  /* cap for 8GB Pi (max4k export; enough for Hermes tool prompts) */
+    mov     x10, #4096
     cmp     x9, x10
     csel    x9, x10, x9, hi
     str     x9, [x19, #CTX_MAX_SEQ]

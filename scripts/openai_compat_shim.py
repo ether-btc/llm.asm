@@ -72,7 +72,67 @@ def _run(cmd: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
-def _messages_to_prompt(messages: Any) -> tuple[str, str | None]:
+def _content_to_text(content: Any) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        texts = []
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
+                texts.append(part["text"])
+        return "\n".join(texts)
+    if isinstance(content, dict):
+        return json.dumps(content, ensure_ascii=False)
+    return str(content)
+
+
+def _tools_prompt(tools: Any, *, compact: bool = False) -> str:
+    if not isinstance(tools, list) or not tools:
+        return ""
+    specs = []
+    names = []
+    for t in tools[:64]:
+        if not isinstance(t, dict):
+            continue
+        fn = t.get("function") if isinstance(t.get("function"), dict) else t
+        name = fn.get("name")
+        if not isinstance(name, str) or not name:
+            continue
+        names.append(name)
+        desc = fn.get("description") if isinstance(fn.get("description"), str) else ""
+        params = fn.get("parameters") if isinstance(fn.get("parameters"), dict) else {"type": "object", "properties": {}}
+        if compact:
+            desc = desc[:60] + ("..." if len(desc) > 60 else "")
+            props = params.get("properties") if isinstance(params.get("properties"), dict) else {}
+            slim_props = {}
+            for k, v in list(props.items())[:8]:
+                if isinstance(v, dict):
+                    slim_props[k] = {"type": v.get("type", "string")}
+                    if "enum" in v and isinstance(v["enum"], list):
+                        slim_props[k]["enum"] = v["enum"][:8]
+                else:
+                    slim_props[k] = v
+            orig_req = (fn.get("parameters", {}) or {}).get("required")
+            params = {"type": "object", "properties": slim_props}
+            if isinstance(orig_req, list):
+                params["required"] = [x for x in orig_req if isinstance(x, str)][:8]
+        specs.append({"name": name, "description": desc, "parameters": params})
+    if not specs:
+        return ""
+    return (
+        "\n\nTool calling is enabled.\n"
+        "Available tools (JSON schema):\n"
+        + json.dumps(specs, ensure_ascii=False, separators=(",", ":"))
+        + "\n\nIf a tool is needed, respond with ONLY a single JSON object and no other text:\n"
+        + '{"name":"<tool_name>","arguments":{...}}\n'
+        + "Use an exact tool name from: " + ", ".join(names) + ".\n"
+        + "If no tool is needed, respond with the normal answer text."
+    )
+
+
+def _messages_to_prompt(messages: Any, tools: Any = None, *, compact_tools: bool = False, system_max_chars: int = 0, max_parts: int = 0) -> tuple[str, str | None]:
     if not isinstance(messages, list) or not messages:
         raise ValueError("messages must be a non-empty array")
     system = None
@@ -81,27 +141,65 @@ def _messages_to_prompt(messages: Any) -> tuple[str, str | None]:
         if not isinstance(m, dict):
             raise ValueError("each message must be an object")
         role = m.get("role")
-        content = m.get("content")
-        if isinstance(content, list):
-            # minimal content-parts support
-            texts = []
-            for part in content:
-                if isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str):
-                    texts.append(part["text"])
-            content = "\n".join(texts)
-        if not isinstance(role, str) or not isinstance(content, str):
-            raise ValueError("message role/content must be strings")
+        if not isinstance(role, str):
+            raise ValueError("message role must be a string")
+        content = _content_to_text(m.get("content"))
         if role == "system":
             system = content if system is None else system + "\n\n" + content
         elif role == "user":
             parts.append(content)
         elif role == "assistant":
-            parts.append(f"Assistant: {content}")
+            tool_calls = m.get("tool_calls")
+            if isinstance(tool_calls, list) and tool_calls:
+                calls = []
+                for tc in tool_calls:
+                    if not isinstance(tc, dict):
+                        continue
+                    fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                    name = fn.get("name")
+                    args = fn.get("arguments", "{}")
+                    if isinstance(args, str):
+                        try:
+                            args = json.loads(args)
+                        except Exception:
+                            pass
+                    if isinstance(name, str) and name:
+                        calls.append({"name": name, "arguments": args})
+                if calls:
+                    parts.append("Assistant tool call: " + json.dumps(calls[0] if len(calls) == 1 else calls, ensure_ascii=False, separators=(",", ":")))
+                elif content:
+                    parts.append(f"Assistant: {content}")
+            else:
+                parts.append(f"Assistant: {content}")
+        elif role == "tool":
+            name = m.get("name") if isinstance(m.get("name"), str) else "tool"
+            tid = m.get("tool_call_id") if isinstance(m.get("tool_call_id"), str) else ""
+            label = f"Tool result for {name}"
+            if tid:
+                label += f" ({tid})"
+            parts.append(label + ":\n" + content)
         else:
             parts.append(f"{role}: {content}")
     if not parts:
-        # system-only prompt: give model an empty user turn.
         parts.append("Hello.")
+    if max_parts > 0 and len(parts) > max_parts:
+        parts = parts[-max_parts:]
+    # cap individual parts (tool results / long messages can be huge)
+    max_part_chars = 3000 if compact_tools else 8000
+    trimmed = []
+    for p in parts:
+        if len(p) > max_part_chars:
+            p = p[:max_part_chars] + "\n...[trimmed]..."
+        trimmed.append(p)
+    parts = trimmed
+    if system_max_chars > 0 and system and len(system) > system_max_chars:
+        keep = max(0, system_max_chars - 60)
+        head = keep * 3 // 4
+        tail = keep - head
+        system = system[:head] + "\n...[system trimmed]...\n" + (system[-tail:] if tail > 0 else "")
+    tool_txt = _tools_prompt(tools, compact=compact_tools)
+    if tool_txt:
+        system = (system or "") + tool_txt
     return "\n\n".join(parts).strip(), system
 
 
@@ -122,14 +220,131 @@ def _metrics(stderr: str) -> dict[str, int]:
     return out
 
 
+def _repair_json(s: str) -> str:
+    # common small-model glitch: stray backslash before quote like terminal\"
+    t = s.replace('\\"', '"')
+    # collapse repeated quotes
+    while '""' in t:
+        t = t.replace('""', '"')
+    return t
+
+
+def _extract_tool_call(text: str, tools: Any) -> dict[str, Any] | None:
+    if not isinstance(tools, list) or not tools:
+        return None
+    names = set()
+    for t in tools[:64]:
+        if not isinstance(t, dict):
+            continue
+        fn = t.get("function") if isinstance(t.get("function"), dict) else t
+        name = fn.get("name")
+        if isinstance(name, str) and name:
+            names.add(name)
+    s = (text or "").strip()
+    if not s:
+        return None
+    # strip markdown fences
+    if s.startswith("```"):
+        lines = s.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        s = "\n".join(lines).strip()
+    # find first JSON object
+    candidates = [s]
+    if "{" in s and "}" in s:
+        candidates.append(s[s.find("{"):s.rfind("}") + 1])
+    expanded = []
+    for cand in candidates:
+        expanded.append(cand)
+        expanded.append(_repair_json(cand))
+    for cand in expanded:
+        try:
+            obj = json.loads(cand)
+        except Exception:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("tool_calls"), list) and obj["tool_calls"]:
+            obj = obj["tool_calls"][0]
+        if not isinstance(obj, dict):
+            continue
+        name = obj.get("name")
+        args = obj.get("arguments")
+        if not isinstance(name, str) or not name:
+            continue
+        if names and name not in names:
+            continue
+        if args is None:
+            args = {}
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except Exception:
+                args = {"raw": args}
+        if not isinstance(args, dict):
+            args = {"value": args}
+        return {"name": name, "arguments": args}
+    # loose regex fallback for malformed small-model JSON
+    import re
+    mname = re.search(r'"name"\s*:\s*"([^"\\]+)"', s)
+    if mname:
+        name = mname.group(1)
+        if (not names) or (name in names):
+            # try to capture arguments object
+            margs = re.search(r'"arguments"\s*:\s*(\{.*\})', s, re.S)
+            args: dict[str, Any] = {}
+            if margs:
+                raw = margs.group(1)
+                # trim trailing junk after last }
+                raw = raw[:raw.rfind("}") + 1]
+                for cand in (raw, _repair_json(raw)):
+                    try:
+                        val = json.loads(cand)
+                        if isinstance(val, dict):
+                            args = val
+                            break
+                    except Exception:
+                        pass
+            return {"name": name, "arguments": args}
+    return None
+
+
 def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
-    if body.get("stream"):
-        raise ValueError("stream=true is not supported by this minimal shim")
     model = body.get("model") or os.environ.get("ASM_LLM_MODEL", DEFAULT_MODEL)
     if not isinstance(model, str) or not model:
         raise ValueError("model must be a string")
-    prompt, msg_system = _messages_to_prompt(body.get("messages"))
-    system = msg_system or os.environ.get("ASM_LLM_SYSTEM", "You are a helpful assistant. Answer briefly and directly.")
+    tools = body.get("tools")
+    tool_choice = body.get("tool_choice")
+    def _build_prompt(compact: bool, system_max_chars: int, max_parts: int) -> tuple[str, str]:
+        prompt, msg_system = _messages_to_prompt(body.get("messages"), tools=tools, compact_tools=compact, system_max_chars=system_max_chars, max_parts=max_parts)
+        system = msg_system or os.environ.get("ASM_LLM_SYSTEM", "You are a helpful assistant. Answer briefly and directly.")
+        if isinstance(tools, list) and tools:
+            if tool_choice == "required":
+                system += "\nYou MUST call a tool. Respond with ONLY the JSON tool-call object."
+            elif isinstance(tool_choice, dict):
+                fn = tool_choice.get("function") if isinstance(tool_choice.get("function"), dict) else {}
+                name = fn.get("name")
+                if isinstance(name, str) and name:
+                    system += f"\nYou MUST call the tool named {name}. Respond with ONLY the JSON tool-call object."
+        return prompt, system
+
+    prompt_budget = _env_int("ASM_LLM_PROMPT_CHARS", 4000, 1000, 100000)
+    prompt, system = _build_prompt(compact=False, system_max_chars=0, max_parts=0)
+    if len(prompt) + len(system) > prompt_budget:
+        prompt, system = _build_prompt(compact=True, system_max_chars=1200, max_parts=6)
+    if len(prompt) + len(system) > prompt_budget:
+        prompt, system = _build_prompt(compact=True, system_max_chars=400, max_parts=4)
+    if len(prompt) + len(system) > prompt_budget:
+        # last resort: keep user request + compact tools only
+        prompt, system = _build_prompt(compact=True, system_max_chars=200, max_parts=2)
+    if len(prompt) + len(system) > prompt_budget:
+        # absolute last resort: drop all but last message, minimal system
+        prompt, system = _build_prompt(compact=True, system_max_chars=0, max_parts=1)
+        if len(system) > 1500:
+            system = system[:1500] + "\n...[trimmed]..."
+        if len(prompt) > 2500:
+            prompt = prompt[-2500:]
+    sys.stderr.write(f"[shim] prompt_chars={len(prompt)} system_chars={len(system)} total={len(prompt)+len(system)}\n")
     if not isinstance(system, str):
         raise ValueError("system prompt must be a string")
 
@@ -138,6 +353,9 @@ def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
         max_tokens = max(1, min(int(max_tokens), 512))
     except Exception as e:
         raise ValueError(f"max_tokens must be an integer: {e}") from e
+    # tool calls need room for JSON arguments
+    if isinstance(tools, list) and tools and max_tokens < 128:
+        max_tokens = 128
     threads = _env_int("ASM_LLM_THREADS", 2, 1, 4)
     nice_n = _env_int("ASM_LLM_NICE", 10, 0, 19)
     timeout_s = _env_int("ASM_LLM_TIMEOUT", max(60, max_tokens * 3), 5, 3600)
@@ -193,6 +411,26 @@ def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
     if completion_tokens is not None and completion_tokens >= max_tokens:
         finish_reason = "length"
 
+    tool_call = _extract_tool_call(answer, tools)
+    if tool_call:
+        message = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": f"call_asmllm_{int(t0 * 1000)}",
+                    "type": "function",
+                    "function": {
+                        "name": tool_call["name"],
+                        "arguments": json.dumps(tool_call["arguments"], ensure_ascii=False),
+                    },
+                }
+            ],
+        }
+        finish_reason = "tool_calls"
+    else:
+        message = {"role": "assistant", "content": answer}
+
     return {
         "id": f"chatcmpl-asmllm-{int(t0 * 1000)}",
         "object": "chat.completion",
@@ -201,7 +439,7 @@ def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
         "choices": [
             {
                 "index": 0,
-                "message": {"role": "assistant", "content": answer},
+                "message": message,
                 "finish_reason": finish_reason,
             }
         ],
@@ -225,6 +463,58 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_sse(self, resp: dict[str, Any]) -> None:
+        choice = resp["choices"][0]
+        msg = choice["message"]
+        finish_reason = choice.get("finish_reason")
+        created = resp.get("created")
+        model = resp.get("model")
+        rid = resp.get("id")
+
+        def chunk(delta: dict[str, Any], fr: Any = None) -> bytes:
+            obj = {
+                "id": rid,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": model,
+                "choices": [{"index": 0, "delta": delta, "finish_reason": fr}],
+            }
+            return ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8")
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        # role chunk
+        self.wfile.write(chunk({"role": "assistant", "content": ""}, None))
+        tool_calls = msg.get("tool_calls")
+        if isinstance(tool_calls, list) and tool_calls:
+            for i, tc in enumerate(tool_calls):
+                fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                delta = {
+                    "tool_calls": [{
+                        "index": i,
+                        "id": tc.get("id", ""),
+                        "type": "function",
+                        "function": {
+                            "name": fn.get("name", ""),
+                            "arguments": fn.get("arguments", "{}"),
+                        },
+                    }]
+                }
+                self.wfile.write(chunk(delta, None))
+        else:
+            content = msg.get("content") or ""
+            if content:
+                self.wfile.write(chunk({"content": content}, None))
+        self.wfile.write(chunk({}, finish_reason))
+        self.wfile.write(b"data: [DONE]\n\n")
+        try:
+            self.wfile.flush()
+        except Exception:
+            pass
 
     def _read_json(self) -> dict[str, Any]:
         n = int(self.headers.get("Content-Length", "0"))
@@ -263,15 +553,25 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             body = self._read_json()
+            stream = bool(body.get("stream"))
             resp = _chat_completion(body)
-            self._send_json(200, resp)
+            if stream:
+                self._send_sse(resp)
+            else:
+                self._send_json(200, resp)
         except ValueError as e:
+            try:
+                sys.stderr.write(f"[shim] 400 {e}\n")
+            except Exception:
+                pass
             self._send_json(400, {"error": {"message": str(e), "type": "invalid_request_error"}})
         except FileNotFoundError as e:
             self._send_json(500, {"error": {"message": str(e), "type": "server_error"}})
         except subprocess.TimeoutExpired:
             self._send_json(504, {"error": {"message": "asm-llm timeout", "type": "timeout"}})
         except Exception as e:
+            import traceback
+            traceback.print_exc()
             self._send_json(500, {"error": {"message": str(e), "type": "server_error"}})
 
 
