@@ -338,6 +338,12 @@ lfm3_model_init:
     ldr     w15, [x11, #8]           /* merged id */
     cmp     w15, w12
     b.hs    .lmi_bad
+    ldr     w15, [x11]               /* key low (right token) */
+    cmp     w15, w12
+    b.hs    .lmi_bad
+    ldr     w15, [x11, #4]           /* key high (left token) */
+    cmp     w15, w12
+    b.hs    .lmi_bad
 .lmi_ht_next:
     add     x11, x11, #16
     subs    x14, x14, #1
