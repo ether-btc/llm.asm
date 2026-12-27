@@ -270,6 +270,16 @@ lfm3_model_init:
     b.cs    .lmi_bad
     cmp     x11, x28
     b.hi    .lmi_bad
+    /* b2t ids must be < vocab */
+    add     x11, x23, x10
+    ldr     w12, [x19, #CTX_VOCAB_SIZE]
+    mov     x14, #256
+.lmi_b2t_chk:
+    ldr     w15, [x11], #4
+    cmp     w15, w12
+    b.hs    .lmi_bad
+    subs    x14, x14, #1
+    b.ne    .lmi_b2t_chk
     ldr     x10, [x23, #LFM3_TOKH_OFFSETS]
     cmp     x10, #64
     b.lo    .lmi_bad
@@ -317,6 +327,22 @@ lfm3_model_init:
     b.cs    .lmi_bad
     cmp     x11, x28
     b.hi    .lmi_bad
+    /* HT merged ids must be < vocab for occupied slots */
+    add     x11, x23, x10
+    ldr     w12, [x19, #CTX_VOCAB_SIZE]
+    mov     x14, #1
+    lsl     x14, x14, #19            /* 524288 slots */
+.lmi_ht_chk:
+    ldr     w15, [x11, #12]          /* rank */
+    cmn     w15, #1
+    b.eq    .lmi_ht_next
+    ldr     w15, [x11, #8]           /* merged id */
+    cmp     w15, w12
+    b.hs    .lmi_bad
+.lmi_ht_next:
+    add     x11, x11, #16
+    subs    x14, x14, #1
+    b.ne    .lmi_ht_chk
     ldr     x10, [x23, #LFM3_TOKH_CLS]
     cmp     x10, #64
     b.lo    .lmi_bad

@@ -140,6 +140,15 @@ def mutate_prefix_bytes(prefix):
             b = bytearray(prefix)
             struct.pack_into('<I', b, tok + offsets_off + 2*4, 0)
             bad.append(('tok_offsets_decrease', b))
+        # b2t token id must be < vocab
+        b2t_off = struct.unpack_from('<Q', prefix, tok + 0)[0]
+        if tok + b2t_off + 1024 <= len(prefix):
+            b = bytearray(prefix)
+            struct.pack_into('<I', b, tok + b2t_off + 4*10, 128000)
+            bad.append(('tok_b2t_oob', b))
+            b = bytearray(prefix)
+            struct.pack_into('<I', b, tok + b2t_off + 4*10, 0xFFFFFFFF)
+            bad.append(('tok_b2t_max', b))
     return bad, soft
 
 def read_layer_cases():
@@ -173,6 +182,22 @@ def test_scan_end():
     assert rc != 0, ('scan_end', rc, out[:200])
     assert b'GEN_TOKENS:' not in out, ('scan_end', out[:200])
 
+def test_tok_ht_merged_oob():
+    p = tmp('ht_oob.asmbin')
+    subprocess.check_call(['cp', '--reflink=auto', GOOD, p])
+    with open(p, 'r+b') as f:
+        f.seek(0x40); tok_off = struct.unpack('<Q', f.read(8))[0]
+        f.seek(tok_off + 24); ht_off = struct.unpack('<Q', f.read(8))[0]
+        off = tok_off + ht_off
+        f.seek(off)
+        f.write(struct.pack('<Q', 12345))
+        f.write(struct.pack('<I', 128000))  # merged id == vocab
+        f.write(struct.pack('<i', 0))       # occupied
+    rc, out = run(p)
+    os.unlink(p)
+    assert rc != 0, ('tok_ht_merged_oob', rc, out[:200])
+    assert b'GEN_TOKENS:' not in out, ('tok_ht_merged_oob', out[:200])
+
 def main():
     assert os.path.exists(BIN), BIN
     assert os.path.exists(GOOD), GOOD
@@ -186,7 +211,8 @@ def main():
     for name, b, kind in layer_cases:
         (expect_bad if kind == 'bad' else expect_no_crash)(name, b)
     test_scan_end()
-    n_bad = len(bad) + len(bad2) + sum(1 for _,_,k in layer_cases if k=='bad') + 1
+    test_tok_ht_merged_oob()
+    n_bad = len(bad) + len(bad2) + sum(1 for _,_,k in layer_cases if k=='bad') + 2
     n_soft = len(soft) + sum(1 for _,_,k in layer_cases if k=='soft')
     print('ok', n_bad, 'reject', n_soft, 'no-crash')
 
