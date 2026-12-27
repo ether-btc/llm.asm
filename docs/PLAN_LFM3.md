@@ -273,6 +273,7 @@ cd /mnt/usb32/omp-work && git clone --depth 1 https://github.com/alesha-pro/llm.
 - Bounded long-context check (mcode-judged gap): raised `MAX_PROMPT_TOKENS`/`MAX_GEN_TOKENS` 8192→65536 (`constants.inc`); 2048-token prefill + 1 greedy decode on real LFM3 model completed (no crash/NaN, `GEN_TOKENS:1`, `PREFILL_MS:231229`, `PROMPT_TOKENS:2048`). Not a 64k soak.
 - Prefill scale observation (`/tmp/prefill_scale.log`, external run, not started by this session): `N=1024` prefill 101729 ms / 1:41.74 / RSS 1105952 kB / exit 0; `N=4096` prefill 579842 ms / 9:39.86 / RSS 1146992 kB / exit 0 (no crash); `N=16384` prefill 5022941 ms / 1:23:42 / RSS 1305712 kB / exit 0 (no crash).
 - LFM3 parity smoke hardened (mcode): added 260-token sliding-window-wrap case (`pos>=256`, NEAR cap) to `scripts/test_lfm3_parity.py`; wired `parity-smoke` and `chat-smoke` into `make check`; parity/guard/chat harnesses accept make-passed binary argv.
+- LFM3 perf (mcode-steered): NEONed attn score dot/softmax-exp/normalize/value-accum/zero + KV store/gate + short-conv core; skipped redundant `t%cap` when `t<cap`; 4-accumulator `dot_f32_f16`; removed dead `dot_f32`/`dot_q6k_xb`. GQA-grouped `lfm3_attn_core` shares one K[t] load across 4 Q heads per KV head (per-head score rows in `BUF_ATT_SCR`). Smoke/parity green.
 
 ## 2026-12-26 4tok boundary parity
 - Compared 2tok (`c130375`) vs 4tok (`3be305b`/`a772f41` tree) generated tokens on deterministic `--tokens` prompts, `-n 8`: lengths 1,4,5,7,8,31,32,33,64,255,256,257,258,260,264 and a random 260-token prompt. All matched.

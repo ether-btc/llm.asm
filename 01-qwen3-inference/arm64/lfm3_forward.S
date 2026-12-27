@@ -2651,11 +2651,12 @@ lfm3_apply_gate:
 
 /* lfm3_attn_core(ctx=x0, meta=x1, pos=x2, kind=w3)
  * Computes attention output into CTX_BUF_ATT_OUT.
- * Simple scalar dot-product attention (fp16 cache -> f32).
+ * GQA-grouped: for each KV head, score 4 Q heads against each K[t] once.
+ * BUF_ATT_SCR is n_heads*max_seq f32 (per-head score rows).
  * Callee-saved: x19-x28. All caller-saved live values spilled to stack across bl.
  */
 lfm3_attn_core:
-    stp     x29, x30, [sp, #-192]!
+    stp     x29, x30, [sp, #-288]!
     mov     x29, sp
     stp     x19, x20, [sp, #16]
     stp     x21, x22, [sp, #32]
@@ -2689,6 +2690,8 @@ lfm3_attn_core:
     ldr     x13, [x11, #LFM3_LM_V_CACHE]
     str     x12, [sp, #152]          /* K layer base */
     str     x13, [sp, #168]          /* V layer base */
+    ldr     x5, [x19, #CTX_MAX_SEQ]
+    str     x5, [sp, #184]           /* max_seq (score stride) */
 
     /* start position for attention window */
     mov     x26, #0
@@ -2702,80 +2705,114 @@ lfm3_attn_core:
 .ac_start_ok:
     str     x26, [sp, #128]          /* start_pos */
 
-    /* for each head */
-    mov     x27, #0                  /* head index */
-.ac_head:
-    cmp     x27, x20
+    /* for each kv head */
+    mov     x27, #0                  /* kv_head */
+.ac_kvh:
+    cmp     x27, x21
     b.hs    .ac_done
 
-    /* q ptr = BUF_Q + head*head_dim*4 */
-    ldr     x0, [x19, #CTX_BUF_Q]
-    mul     x1, x27, x22
-    lsl     x1, x1, #2
-    add     x28, x0, x1              /* q ptr */
-
-    /* kv head index */
-    udiv    x2, x27, x25             /* kv_head */
-
-    /* kv_head base */
+    /* kv head bases */
     mul     x9, x23, x22
     lsl     x9, x9, #1               /* head stride bytes */
-    mul     x3, x2, x9
+    mul     x3, x27, x9
     ldr     x12, [sp, #152]          /* K layer base */
-    add     x12, x12, x3             /* K head base */
+    add     x12, x12, x3
     ldr     x13, [sp, #168]          /* V layer base */
-    add     x13, x13, x3             /* V head base */
-    str     x12, [sp, #144]          /* K head base (this head) */
-    str     x13, [sp, #160]          /* V head base (this head) */
+    add     x13, x13, x3
+    str     x12, [sp, #144]          /* K head base */
+    str     x13, [sp, #160]          /* V head base */
+    str     x27, [sp, #192]          /* kv_head */
 
-    /* pass 1: scores into BUF_ATT_SCR, find max */
-    ldr     x5, [sp, #128]           /* t = start_pos */
-    /* s16 = -inf */
+    /* setup per-qh q ptrs, score bases, max */
+    mov     x10, #0
+.ac_setup_qh:
+    cmp     x10, x25
+    b.hs    .ac_score
+    ldr     x27, [sp, #192]
+    madd    x11, x27, x25, x10       /* head */
+    ldr     x0, [x19, #CTX_BUF_Q]
+    mul     x1, x11, x22
+    lsl     x1, x1, #2
+    add     x0, x0, x1
+    add     x1, sp, #208
+    str     x0, [x1, x10, lsl #3]    /* q_ptrs[qh] */
+    ldr     x0, [x19, #CTX_BUF_ATT_SCR]
+    ldr     x2, [sp, #184]           /* max_seq */
+    mul     x1, x11, x2
+    lsl     x1, x1, #2
+    add     x0, x0, x1
+    add     x1, sp, #240
+    str     x0, [x1, x10, lsl #3]    /* score_bases[qh] */
     mov     w7, #0
     movk    w7, #0xFF80, lsl #16
-    fmov    s16, w7
-    str     s16, [sp, #140]
+    add     x1, sp, #272
+    str     w7, [x1, x10, lsl #2]    /* max[qh] = -inf */
+    add     x10, x10, #1
+    b       .ac_setup_qh
+
 .ac_score:
+    ldr     x5, [sp, #128]           /* t = start_pos */
+.ac_score_t:
     cmp     x5, x24
-    b.hi    .ac_softmax
-    str     x5, [sp, #96]            /* save t */
-    /* dot(q, K[t % cap]) -> s0 */
-    mov     x0, x28
+    b.hi    .ac_softmax_heads
+    /* k_ptr = K_head_base + (t%cap)*head_dim*2 (shared across qh) */
     mov     x1, x5
     cmp     x5, x23
-    b.lo    .ac_score_mod_ok
+    b.lo    .ac_kmod_ok
     udiv    x1, x5, x23
-    msub    x1, x1, x23, x5          /* t % cap */
-.ac_score_mod_ok:
+    msub    x1, x1, x23, x5
+.ac_kmod_ok:
     mul     x1, x1, x22
     lsl     x1, x1, #1
     ldr     x12, [sp, #144]
-    add     x1, x12, x1
+    add     x28, x12, x1             /* k_ptr */
+    str     x5, [sp, #96]            /* save t */
+    mov     x10, #0                  /* qh */
+.ac_score_qh:
+    cmp     x10, x25
+    b.hs    .ac_score_t_next
+    add     x1, sp, #208
+    ldr     x0, [x1, x10, lsl #3]    /* q_ptr */
+    mov     x1, x28                  /* k_ptr */
     mov     x2, x22
+    str     x10, [sp, #200]
     bl      dot_f32_f16
-    ldr     x5, [sp, #96]            /* reload t */
+    ldr     x10, [sp, #200]
     ldr     s1, [sp, #136]
     fmul    s0, s0, s1
-    ldr     x4, [x19, #CTX_BUF_ATT_SCR]
-    ldr     x6, [sp, #128]           /* start_pos */
-    sub     x8, x5, x6               /* score index */
+    ldr     x5, [sp, #96]
+    ldr     x6, [sp, #128]
+    sub     x8, x5, x6
+    add     x1, sp, #240
+    ldr     x4, [x1, x10, lsl #3]
     str     s0, [x4, x8, lsl #2]
-    ldr     s16, [sp, #140]
+    add     x1, sp, #272
+    ldr     s16, [x1, x10, lsl #2]
     fmax    s16, s16, s0
-    str     s16, [sp, #140]
+    str     s16, [x1, x10, lsl #2]
+    add     x10, x10, #1
+    b       .ac_score_qh
+.ac_score_t_next:
+    ldr     x5, [sp, #96]
     add     x5, x5, #1
-    b       .ac_score
+    b       .ac_score_t
 
-.ac_softmax:
-    /* softmax over [start_pos..pos] */
-    ldr     x6, [sp, #128]           /* start_pos */
+.ac_softmax_heads:
+    mov     x10, #0
+.ac_sm_head:
+    cmp     x10, x25
+    b.hs    .ac_next_kvh
+    str     x10, [sp, #200]
+    add     x1, sp, #240
+    ldr     x4, [x1, x10, lsl #3]    /* score_base */
+    ldr     x6, [sp, #128]
     sub     x8, x24, x6
-    add     x8, x8, #1               /* count */
-    ldr     x4, [x19, #CTX_BUF_ATT_SCR]
-    ldr     s16, [sp, #140]
+    add     x8, x8, #1
+    str     x8, [sp, #176]
+    add     x1, sp, #272
+    ldr     s16, [x1, x10, lsl #2]
     dup     v16.4s, v16.s[0]
     movi    v17.4s, #0
-    str     x8, [sp, #176]           /* save count */
 .ac_sm1:
     cmp     x8, #4
     b.lo    .ac_sm1_reduce
@@ -2813,7 +2850,9 @@ lfm3_attn_core:
     fmov    s1, #1.0
     fdiv    s17, s1, s17
     str     s17, [sp, #144]
-    ldr     x4, [x19, #CTX_BUF_ATT_SCR]
+    ldr     x10, [sp, #200]
+    add     x1, sp, #240
+    ldr     x4, [x1, x10, lsl #3]
     ldr     x8, [sp, #176]
     dup     v17.4s, v17.s[0]
 .ac_sm3:
@@ -2833,12 +2872,14 @@ lfm3_attn_core:
     b.ne    .ac_sm3_tail
 
 .ac_wsum:
-    /* out_head = sum(score[t] * V[t]) -> BUF_ATT_OUT + head*head_dim*4 */
+    ldr     x10, [sp, #200]
+    ldr     x27, [sp, #192]          /* kv_head */
+    madd    x11, x27, x25, x10       /* head */
     ldr     x0, [x19, #CTX_BUF_ATT_OUT]
-    mul     x1, x27, x22
+    mul     x1, x11, x22
     lsl     x1, x1, #2
-    add     x0, x0, x1               /* out ptr */
-    str     x0, [sp, #96]            /* save out ptr */
+    add     x0, x0, x1
+    str     x0, [sp, #96]
     /* zero out */
     mov     x1, x22
     mov     x2, x0
@@ -2858,23 +2899,25 @@ lfm3_attn_core:
     ldr     x5, [sp, #128]           /* t = start_pos */
 .ac_acc_t:
     cmp     x5, x24
-    b.hi    .ac_next_head
-    ldr     x6, [sp, #128]           /* start_pos */
+    b.hi    .ac_next_qh
+    ldr     x6, [sp, #128]
     sub     x8, x5, x6
-    ldr     x4, [x19, #CTX_BUF_ATT_SCR]
+    ldr     x10, [sp, #200]
+    add     x1, sp, #240
+    ldr     x4, [x1, x10, lsl #3]
     ldr     s2, [x4, x8, lsl #2]     /* score */
     /* v ptr (t % cap) */
     mov     x1, x5
     cmp     x5, x23
     b.lo    .ac_acc_mod_ok
     udiv    x1, x5, x23
-    msub    x1, x1, x23, x5          /* t % cap */
+    msub    x1, x1, x23, x5
 .ac_acc_mod_ok:
     mul     x1, x1, x22
     lsl     x1, x1, #1
-    ldr     x13, [sp, #160]          /* V head base */
-    add     x1, x13, x1              /* V[t%cap] fp16 */
-    ldr     x0, [sp, #96]            /* out ptr */
+    ldr     x13, [sp, #160]
+    add     x1, x13, x1
+    ldr     x0, [sp, #96]
     dup     v2.4s, v2.s[0]
     mov     x2, x22
 .ac_acc_d:
@@ -2900,9 +2943,15 @@ lfm3_attn_core:
     add     x5, x5, #1
     b       .ac_acc_t
 
-.ac_next_head:
+.ac_next_qh:
+    ldr     x10, [sp, #200]
+    add     x10, x10, #1
+    b       .ac_sm_head
+
+.ac_next_kvh:
+    ldr     x27, [sp, #192]
     add     x27, x27, #1
-    b       .ac_head
+    b       .ac_kvh
 
 .ac_done:
     ldp     x27, x28, [sp, #80]
@@ -2910,7 +2959,7 @@ lfm3_attn_core:
     ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #192
+    ldp     x29, x30, [sp], #288
     ret
 
 /* dot_f32_f16(a_f32=x0, b_f16=x1, n=x2) -> s0 */
