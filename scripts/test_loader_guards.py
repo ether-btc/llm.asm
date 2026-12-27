@@ -39,8 +39,12 @@ def expect_no_crash(name, b, timeout=20):
 
 def mutate_header_fields():
     cases = []
-    def add(name, off, fmt, val):
-        b = read_hdr(); struct.pack_into(fmt, b, off, val); cases.append((name, b + b'\0' * 4096))
+    def add(name, off, fmt, val, fix_size=True):
+        b = read_hdr(); struct.pack_into(fmt, b, off, val)
+        body = b + b'\0' * 4096
+        if fix_size and off != 0x68:
+            struct.pack_into('<Q', body, 0x68, len(body))  # keep file_size consistent
+        cases.append((name, body))
     add('bad_magic', 0, '<I', 0)
     add('bad_version', 4, '<I', 999)
     add('bad_dim0', 8, '<I', 0)
@@ -57,8 +61,37 @@ def mutate_header_fields():
     for name, off in [('tok',0x40),('embed',0x48),('layers',0x50),('norm',0x58),('rot',0x60)]:
         add(f'bad_{name}_off_huge', off, '<Q', 0xFFFFFFFF)
         add(f'bad_{name}_off_unaligned', off, '<Q', 3)
-    add('bad_filesz_huge', 0x18, '<Q', 0xFFFFFFFFFFFFFFFF)
-    add('bad_filesz_small', 0x18, '<Q', 64)
+    add('bad_filesz_huge', 0x68, '<Q', 0xFFFFFFFFFFFFFFFF)
+    add('bad_filesz_small', 0x68, '<Q', 64)
+    # numeric/flag/shape validation
+    add('bad_rms_eps_zero', 40, '<I', 0)
+    add('bad_rms_eps_neg', 40, '<f', -1.0)
+    add('bad_rms_eps_inf', 40, '<I', 0x7F800000)
+    add('bad_rms_eps_nan', 40, '<I', 0x7FC00000)
+    add('bad_rope_zero', 44, '<I', 0)
+    add('bad_rope_neg', 44, '<f', -1.0)
+    add('bad_rope_inf', 44, '<I', 0x7F800000)
+    add('bad_rope_nan', 44, '<I', 0x7FC00000)
+    add('bad_flags_0', 60, '<I', 0)
+    add('bad_flags_255', 60, '<I', 255)
+    add('bad_flags_95', 60, '<I', 95)
+    add('bad_maxseq_big', 36, '<I', 0x100001)
+    add('bad_eos1_oob', 48, '<I', 128000)
+    add('bad_eos2_oob', 52, '<I', 128000)
+    add('bad_ht_mask_0', 56, '<I', 0)
+    add('bad_ht_mask_not_mask', 56, '<I', 524286)
+    add('bad_ht_mask_pow2', 56, '<I', 524288)
+    add('bad_lm_head_nonzero', 112, '<Q', 128)
+    add('bad_dim_not_256', 8, '<I', 2047)
+    add('bad_hidden_not_32', 12, '<I', 7681)
+    add('bad_heads_not_divisible', 20, '<I', 6)  # 6%4!=0
+    add('bad_kv_heads_5', 24, '<I', 5)             # 16%5!=0
+    add('bad_head_dim_mismatch', 28, '<I', 2)      # 16*2 != 2048
+    # section ordering
+    add('bad_embed_off_zero', 0x48, '<Q', 0)
+    add('bad_layers_off_zero', 0x50, '<Q', 0)
+    add('bad_rot_off_zero', 0x60, '<Q', 0)
+    add('bad_tok_eq_embed', 0x40, '<Q', 10827840)
     cases.append(('trunc_hdr', read_hdr()))
     return cases
 
