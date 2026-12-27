@@ -2770,17 +2770,24 @@ lfm3_attn_core:
     fmov    s1, #1.0
     fdiv    s17, s1, s17
     str     s17, [sp, #144]
-    mov     x5, #0
-    ldr     x8, [sp, #176]
-.ac_sm3:
-    cmp     x5, x8
-    b.hs    .ac_wsum
     ldr     x4, [x19, #CTX_BUF_ATT_SCR]
-    ldr     s0, [x4, x5, lsl #2]
-    fmul    s0, s0, s17
-    str     s0, [x4, x5, lsl #2]
-    add     x5, x5, #1
+    ldr     x8, [sp, #176]
+    dup     v17.4s, v17.s[0]
+.ac_sm3:
+    cmp     x8, #4
+    b.lo    .ac_sm3_tail
+    ld1     {v0.4s}, [x4]
+    fmul    v0.4s, v0.4s, v17.4s
+    st1     {v0.4s}, [x4], #16
+    sub     x8, x8, #4
     b       .ac_sm3
+.ac_sm3_tail:
+    cbz     x8, .ac_wsum
+    ldr     s0, [x4]
+    fmul    s0, s0, s17
+    str     s0, [x4], #4
+    subs    x8, x8, #1
+    b.ne    .ac_sm3_tail
 
 .ac_wsum:
     /* out_head = sum(score[t] * V[t]) -> BUF_ATT_OUT + head*head_dim*4 */
