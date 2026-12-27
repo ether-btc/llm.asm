@@ -200,18 +200,17 @@ lfm3_model_init:
     mul     x11, x11, x12            /* vocab * row bytes */
     adds    x11, x11, x9
     b.cs    .lmi_bad
-    cmp     x11, x21
+    ldr     x12, [x20, #LFM3_HDR_OFF_LAYERS]
+    cmp     x11, x12
     b.hi    .lmi_bad
     add     x9, x20, x9
     str     x9, [x19, #CTX_EMB_PTR]
-    ldr     x9, [x20, #LFM3_HDR_OFF_LAYERS]
-    cmp     x9, x21
-    b.hs    .lmi_bad
+    mov     x9, x12
     add     x9, x20, x9
     str     x9, [x19, #CTX_LAYERS_PTR]
     ldr     x9, [x20, #LFM3_HDR_OFF_FINAL_NORM]
-    cmp     x9, x21
-    b.hs    .lmi_bad
+    cmp     x9, x12
+    b.lo    .lmi_bad
     add     x9, x20, x9
     str     x9, [x19, #CTX_FINAL_NORM_PTR]
     /* final_norm end (dim*4) */
@@ -219,9 +218,10 @@ lfm3_model_init:
     lsl     x10, x10, #2
     add     x11, x9, x10
     sub     x11, x11, x20
-    cmp     x11, x21
+    ldr     x12, [x20, #LFM3_HDR_OFF_ROT]
+    cmp     x11, x12
     b.hi    .lmi_bad
-    ldr     x9, [x20, #LFM3_HDR_OFF_ROT]
+    mov     x9, x12
     add     x9, x20, x9
     str     x9, [x19, #LFM3_CTX_OFF_ROT]
     ldr     w10, [x20, #LFM3_HDR_MAX_SEQ]
