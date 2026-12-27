@@ -609,6 +609,35 @@ qwen35_model_init:
     .set QF_BASE, 136
     .set QF_NL,   144
     .set QF_EPS,  152
+.global qwen35_forward_2tok
+qwen35_forward_2tok:
+    stp     x29, x30, [sp, #-64]!
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    str     x23, [sp, #48]
+    mov     x19, x0
+    mov     w20, w1                         /* tok0 */
+    mov     x21, x2                         /* pos */
+    mov     w22, w3                         /* compute_logits for tok1 */
+    mov     w23, w4                         /* tok1 */
+    /* tok0 */
+    mov     x0, x19
+    mov     w1, w20
+    mov     x2, x21
+    mov     x3, xzr
+    bl      qwen35_forward
+    /* tok1 */
+    mov     x0, x19
+    mov     w1, w23
+    add     x2, x21, #1
+    mov     w3, w22
+    bl      qwen35_forward
+    ldr     x23, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #64
+    ret
+
 qwen35_forward:
     stp     x29, x30, [sp, #-256]!
     stp     x19, x20, [sp, #16]
