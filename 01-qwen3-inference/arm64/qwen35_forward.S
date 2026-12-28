@@ -558,75 +558,9 @@ qwen35_model_init:
 6:  add     x12, x12, #1
     b       .qmi_fixup_layers
 .qmi_fixup_done:
-    /* zero per-layer state (KV/S/conv) */
-    ldr     x0, [x19, #CTX_ARENA_BASE]
-    ldr     x1, [x19, #CTX_ARENA_SIZE]
-    /* zero from layer_meta onward? easier zero whole arena then re-fix? no, we stored pointers. */
-    /* zero only state areas: scan layers */
-    ldr     x11, [x19, #Q35_CTX_LAYER_META]
-    mov     x12, xzr
-.qmi_zero_layers:
-    cmp     x12, x24
-    b.hs    .qmi_zero_done
-    mov     x13, #Q35_LM_SIZE
-    madd    x16, x12, x13, x11
-    ldr     w15, [x16, #Q35_LM_TYPE]
-    cbnz    w15, .qmi_zero_linear
-    /* full attn: zero K and V */
-    ldr     w4, [x20, #HDR_N_KV_HEADS]
-    ldr     w5, [x20, #HDR_HEAD_DIM]
-    mul     w4, w4, w5
-    ldr     x5, [x19, #CTX_MAX_SEQ]
-    mul     x4, x4, x5
-    lsl     x4, x4, #2
-    add     x4, x4, #63
-    and     x4, x4, #-64
-    ldr     x0, [x16, #Q35_LM_KV_BASE]
-    mov     x1, x4
-    mov     x25, x4                  /* save kv_bytes */
-    bl      .qmi_bzero
-    ldr     x0, [x16, #Q35_LM_KV_BASE]
-    add     x0, x0, x25              /* V = K + kv_bytes */
-    mov     x1, x25
-    bl      .qmi_bzero
-    b       .qmi_zero_next
-.qmi_zero_linear:
-    /* conv state */
-    ldr     w4, [x20, #V3_HDR_CONV_K]
-    sub     w4, w4, #1
-    ldr     w5, [x20, #V3_HDR_N_LIN_K_HEADS]
-    ldr     w6, [x20, #V3_HDR_LIN_K_DIM]
-    mul     w5, w5, w6
-    ldr     w6, [x20, #V3_HDR_N_LIN_V_HEADS]
-    ldr     w7, [x20, #V3_HDR_LIN_V_DIM]
-    mul     w6, w6, w7
-    add     w5, w5, w5
-    add     w5, w5, w6
-    mul     w4, w4, w5
-    uxtw    x4, w4
-    lsl     x4, x4, #2
-    add     x4, x4, #63
-    and     x4, x4, #-64
-    ldr     x0, [x16, #Q35_LM_STATE_BASE]
-    mov     x1, x4
-    bl      .qmi_bzero
-    /* S state */
-    ldr     w4, [x20, #V3_HDR_N_LIN_V_HEADS]
-    ldr     w6, [x20, #V3_HDR_LIN_K_DIM]
-    ldr     w7, [x20, #V3_HDR_LIN_V_DIM]
-    mul     w4, w4, w6
-    mul     w4, w4, w7
-    uxtw    x4, w4
-    lsl     x4, x4, #2
-    add     x4, x4, #63
-    and     x4, x4, #-64
-    ldr     x0, [x16, #Q35_LM_KV_BASE]
-    mov     x1, x4
-    bl      .qmi_bzero
-.qmi_zero_next:
-    add     x12, x12, #1
-    b       .qmi_zero_layers
-.qmi_zero_done:
+    /* Arena is anonymous MAP_PRIVATE: kernel zero-fills pages. KV/S/conv are
+       already zero at init; runtime reset (qwen35_reset_state) clears S/conv
+       between requests. Skip the redundant 1.5+ GiB init memset on 64k models. */
     mov     x0, xzr
     b       .qmi_ret
 
