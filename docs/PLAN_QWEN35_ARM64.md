@@ -76,8 +76,14 @@ Work: removed redundant init-time KV/S/conv bzero in `qwen35_model_init` (anonym
 Evidence: `make check` PASS; `test_qwen35_runtime.py` PASS; `test_qwen35_chat.py` PASS; `test_loader_guards.py` PASS (126 reject 0 no-crash); `test_shim_smoke.py` PASS (6); 4B coherence smoke PASS (`2+2->4`). Server bench (max64k, t=2): req0 2061ms, req1 1946ms, req2 1951ms (prefill ~937-957ms, decode ~1004-1097ms). Shim e2e after restart: OK, `elapsed_ms=2113`.
 Exit: no regression, measurable cold-start improvement, pushed, service restarted.
 
+## S7 (landed): server prefix-reuse checkpoints
+- `qwen35_forward.S`: `qwen35_snapshot_slot` / `qwen35_restore_slot` copy per-linear-layer S/conv only (2 slots allocated at init; no KV copy). KV stays valid because attention reads only `0..pos` and suffix prefill rewrites `C..new_len`.
+- `main.S` server mode: save previous prompt token IDs + end-of-prefill checkpoint (slot 0) and 256-token stride checkpoint (slot 1, last boundary). On next request compute LCP against previous IDs; restore best valid checkpoint (`slot0` exact extension, else `slot1` when `pos <= LCP < new_len`); prefill suffix only; fallback to full reset when no safe checkpoint.
+- Handles template-suffix-shift case (LCP < prev_len) — verified same output as fresh on 313->318 token extension, prefill 22102ms -> 4647ms (~4.7x, stride-256 checkpoint). Same-prompt/different-prompt/full-reset paths verified.
+- Limitation: single stride slot keeps only the last 256-token boundary; prompts <256 tokens or LCP below last boundary fall back to full reset (safe). Multi-slot ring is the next step if real Hermes traces show missed reuse.
+
 ## Remaining candidates (only if real/measured)
-- **Prefix/KV reuse (attempted, reverted):** exact token-prefix extension check fails for templated prompts because the assistant-template suffix moves (divergence at template boundary). Hermes multi-turn also re-tokenizes the full conversation, not a raw extension of previous prefill ids. Real solution needs LCP reuse with a rollback/checkpoint strategy (or snapshot at multiple boundaries) — medium/high risk, not shipped.
+- Multi-slot stride checkpoint ring if real Hermes traces show missed reuse (single slot keeps only last 256-token boundary).
 - Decode is near memory-bandwidth roofline on 2B Q4_0; low ROI for asm micro-scheduling (Slothy has no A76/SDOT model here).
 - `-t 3` is ~10% faster than `-t 2` on 25-token warm prefill (median 1534 vs 1701 ms) with flat/noisy decode; service override set to `3` (default remains `2`).
 - 4B max64k remains infeasible on 8 GB.
