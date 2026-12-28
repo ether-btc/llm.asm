@@ -958,6 +958,26 @@ transformer_forward:
     b.hs    .tf_q35_done
     sub     x9, x22, x23
     .ifdef PREFILL
+    cmp     x9, #4
+    b.lt    .tf_q35_2
+    ldr     w1, [x19, x23, lsl #2]          /* tok0 */
+    add     x2, x20, x23                     /* pos */
+    add     x9, x23, #4
+    cmp     x9, x22
+    cset    w9, eq
+    and     w3, w21, w9                     /* compute_logits for tok3 */
+    add     x10, x23, #1
+    ldr     w4, [x19, x10, lsl #2]          /* tok1 */
+    add     x10, x23, #2
+    ldr     w5, [x19, x10, lsl #2]          /* tok2 */
+    add     x10, x23, #3
+    ldr     w6, [x19, x10, lsl #2]          /* tok3 */
+    adrl    x0, g_ctx
+    bl      qwen35_forward_4tok
+    add     x23, x23, #4
+    b       .tf_q35_loop
+.tf_q35_2:
+    sub     x9, x22, x23
     cmp     x9, #2
     b.lt    .tf_q35_1
     ldr     w1, [x19, x23, lsl #2]          /* tok0 */
