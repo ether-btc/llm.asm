@@ -45,6 +45,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BIN = str(ROOT / "01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm")
 DEFAULT_MODEL = str(ROOT.parent / "models" / "qwen35-2b-q4_0-v3.max64k.asmbin")
 DEBUG = os.environ.get("ASM_LLM_DEBUG", "0") == "1"
+INFER_LOCK = threading.Lock()
 
 
 def _env_int(name: str, default: int, lo: int, hi: int) -> int:
@@ -641,7 +642,14 @@ class Handler(BaseHTTPRequestHandler):
         if completion_tokens is not None and completion_tokens >= req["max_tokens"]:
             finish_reason = "length"
         if p.returncode not in (0, None) and not timed_out and emitted == 0:
-            raise RuntimeError((stderr or f"exit {p.returncode}").strip())
+            err = (stderr or f"exit {p.returncode}").strip()
+            self.wfile.write(self._sse_chunk(rid, created, model, {"content": f"[shim error] {err}"}, "stop"))
+            self.wfile.write(b"data: [DONE]\n\n")
+            try:
+                self.wfile.flush()
+            except Exception:
+                pass
+            return
         self.wfile.write(self._sse_chunk(rid, created, model, {}, finish_reason))
         self.wfile.write(b"data: [DONE]\n\n")
         try:
@@ -691,14 +699,16 @@ class Handler(BaseHTTPRequestHandler):
             stream = bool(body.get("stream"))
             tools = body.get("tools")
             # Tool-call responses need full buffered output for JSON extraction.
-            if stream and not (isinstance(tools, list) and tools):
-                self._stream_plain_text(body)
-            else:
-                resp = _chat_completion(body)
-                if stream:
-                    self._send_sse(resp)
+            # Serialize inference: one asm-llm process at a time on this Pi.
+            with INFER_LOCK:
+                if stream and not (isinstance(tools, list) and tools):
+                    self._stream_plain_text(body)
                 else:
-                    self._send_json(200, resp)
+                    resp = _chat_completion(body)
+                    if stream:
+                        self._send_sse(resp)
+                    else:
+                        self._send_json(200, resp)
         except ValueError as e:
             try:
                 sys.stderr.write(f"[shim] 400 {e}\n")
