@@ -77,8 +77,9 @@ Evidence: `make check` PASS; `test_qwen35_runtime.py` PASS; `test_qwen35_chat.py
 Exit: no regression, measurable cold-start improvement, pushed, service restarted.
 
 ## Remaining candidates (only if real/measured)
+- **Prefix/KV reuse (attempted, reverted):** exact token-prefix extension check fails for templated prompts because the assistant-template suffix moves (divergence at template boundary). Hermes multi-turn also re-tokenizes the full conversation, not a raw extension of previous prefill ids. Real solution needs LCP reuse with a rollback/checkpoint strategy (or snapshot at multiple boundaries) — medium/high risk, not shipped.
 - Decode is near memory-bandwidth roofline on 2B Q4_0; low ROI for asm micro-scheduling (Slothy has no A76/SDOT model here).
-- Thread sweep showed `-t 3` ~10% faster than `-t 2` on 25-token warm prefill (median 1534 vs 1701 ms) but flat/noisy decode; keep default `-t 2` for responsiveness unless user requests change.
+- `-t 3` is ~10% faster than `-t 2` on 25-token warm prefill (median 1534 vs 1701 ms) with flat/noisy decode; service override set to `3` (default remains `2`).
 - 4B max64k remains infeasible on 8 GB.
 - Server streaming is incremental stdout chunks (real), not per-token engine protocol.
 
