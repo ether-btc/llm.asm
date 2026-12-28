@@ -2,7 +2,7 @@
 
 Status: **active polish (2026-12-28)**  
 Branch: `lfm3-arm64` (`src` is the authoritative git repo)  
-Head: `2c71cd1` (`fork git@github.com:ether-btc/llm.asm.git`)  
+Head: `e280be8` (`fork git@github.com:ether-btc/llm.asm.git`)  
 Host: Raspberry Pi 500, Cortex-A76 aarch64, 8 GB, Debian 12 bookworm, `6.12.119+rpt-rpi-2712`
 
 ## Goal
@@ -23,7 +23,7 @@ Run Qwen3.5 (2B bring-up, 4B supported) on Pi 500 via pure-asm AArch64 Linux `ll
 - **Prefill perf (S5):** threaded projections (`36d42db`); 2tok batched prefill golden-correct (`b4a4beb`..`ac82dc4`); 4tok prefill golden-correct (`242bb29`, dispatch `4>2>1`, batched qkvz/qkv+gate/gate_up/down/out_proj via `matmul_q4_0_4tok_range`; stateful delta/full attn sequential per token). Golden `GEN_TOKENS:9419,1017,0`. Warm 19-token prefill `-t 2`: ~1334 ms (4tok) vs ~1536/1572 ms (2tok).
 - **Persistent server mode:** `main.S --server` + `qwen35_reset_state` (`d8d4dba`); shim keeps persistent `asm-llm` worker (`ASM_LLM_SERVER=1`, fallback one-shot), serialized.
 - **Shim/UX:** OpenAI-compatible `/health`, `/v1/models`, `/v1/chat/completions` (stream + non-stream), tool calls, prompt compaction (`ASM_LLM_PROMPT_CHARS` default 4000), context_length advertised (`ed76ef9`), real SSE streaming from persistent server stdout (`4c7d249`), server stderr metrics drained into `usage` (`d570795`).
-- **Perf polish:** per-request KV arena reset removed; `.qmi_bzero` widened to 8-byte stores (`c7e2a6a`). max64k server-mode steady wall ~2600 ms -> ~2000 ms (-23%); shim warm e2e ~3124 ms -> ~2390 ms for the small OK probe.
+- **Perf polish:** per-request KV arena reset removed; `.qmi_bzero` widened to 8-byte stores (`c7e2a6a`). max64k server-mode steady wall ~2600 ms -> ~2000 ms (-23%); shim warm e2e ~3124 ms -> ~2390 ms for the small OK probe. Init-time KV/S/conv arena zeroing removed (`e280be8`, anonymous mmap already zero) — cold server first request ~2061 ms (was ~2400-2800 ms post-c7e2a6a; 8351 ms before).
 - **Hermes:** fail-closed verification requires `--provider custom`; `scripts/verify_hermes_toolloop.sh` PASS. No silent fallback accepted.
 - **Cleanup:** LFM3 unwired/deprecated; LFM3 model files/delegate wiring removed. `qwen35-shim` healthy on `127.0.0.1:8091`.
 
@@ -70,6 +70,11 @@ Evidence: commandcode verdict `PASS`; actionable item (commit/push plan) complet
 
 ### S5 — Final handoff [PASS]
 Exit: clean `src` tree, pushed, shim healthy on 8091, plan current, judge satisfied (commandcode fallback; mcode quota-blocked).
+
+### S6 — Init-zero removal [PASS] (2026-12-28)
+Work: removed redundant init-time KV/S/conv bzero in `qwen35_model_init` (anonymous MAP_PRIVATE pages already zero). Reset path unchanged (S/conv zeroed per request; KV skipped).
+Evidence: `make check` PASS; `test_qwen35_runtime.py` PASS; `test_qwen35_chat.py` PASS; `test_loader_guards.py` PASS (126 reject 0 no-crash); `test_shim_smoke.py` PASS (6); 4B coherence smoke PASS (`2+2->4`). Server bench (max64k, t=2): req0 2061ms, req1 1946ms, req2 1951ms (prefill ~937-957ms, decode ~1004-1097ms). Shim e2e after restart: OK, `elapsed_ms=2113`.
+Exit: no regression, measurable cold-start improvement, pushed, service restarted.
 
 ## Remaining candidates (only if real/measured)
 - Decode is near memory-bandwidth roofline on 2B Q4_0; low ROI for asm micro-scheduling (Slothy has no A76/SDOT model here).
