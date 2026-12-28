@@ -650,23 +650,10 @@ qwen35_reset_state:
     madd    x16, x12, x13, x11
     ldr     w15, [x16, #Q35_LM_TYPE]
     cbnz    w15, .qrs_zero_linear
-    /* full attn: zero K and V */
-    ldr     w4, [x20, #HDR_N_KV_HEADS]
-    ldr     w5, [x20, #HDR_HEAD_DIM]
-    mul     w4, w4, w5
-    ldr     x5, [x19, #CTX_MAX_SEQ]
-    mul     x4, x4, x5
-    lsl     x4, x4, #2
-    add     x4, x4, #63
-    and     x4, x4, #-64
-    ldr     x0, [x16, #Q35_LM_KV_BASE]
-    mov     x1, x4
-    mov     x25, x4
-    bl      .qmi_bzero
-    ldr     x0, [x16, #Q35_LM_KV_BASE]
-    add     x0, x0, x25
-    mov     x1, x25
-    bl      .qmi_bzero
+    /* full attn: K/V need no reset. Attention reads only positions 0..pos and
+       every request rewrites those rows before reading them, so stale rows
+       beyond pos are unreachable. Zeroing the whole max_seq arena here cost
+       ~1.5 GiB of memset per request on the 64k model. */
     b       .qrs_zero_next
 .qrs_zero_linear:
     /* conv state */
@@ -715,6 +702,12 @@ qwen35_reset_state:
 .qmi_bzero:
     /* x0=ptr, x1=bytes (multiple of 8 not required) */
     cbz     x1, 9f
+7:  cmp     x1, #8
+    b.lo    8f
+    str     xzr, [x0], #8
+    sub     x1, x1, #8
+    cbnz    x1, 7b
+    ret
 8:  strb    wzr, [x0], #1
     subs    x1, x1, #1
     b.ne    8b
