@@ -727,6 +727,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
     host = os.environ.get("ASM_LLM_HOST", "127.0.0.1")
     port = _env_int("ASM_LLM_PORT", 8091, 1, 65535)
     ThreadingHTTPServer.allow_reuse_address = True
