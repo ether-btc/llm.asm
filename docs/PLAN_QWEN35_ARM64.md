@@ -1,113 +1,82 @@
-# Qwen3.5 (4B target, 2B bring-up) — ARM64 llm.asm Linux port plan
+# Qwen3.5 ARM64 (llm.asm) — project plan / status
 
-Status: **P0 recon done (2026-12-27)**. No engine code yet.
-Owner: agent session (Pi 500). Branch: `lfm3-arm64` (same repo).
+Status: **active polish (2026-12-28)**  
+Branch: `lfm3-arm64` (`src` is the authoritative git repo)  
+Head: `c7e2a6a` (`fork git@github.com:ether-btc/llm.asm.git`)  
+Host: Raspberry Pi 500, Cortex-A76 aarch64, 8 GB, Debian 12 bookworm, `6.12.119+rpt-rpi-2712`
 
 ## Goal
-Run Qwen3.5 (target 4B, bring-up 2B) on Raspberry Pi 500 (Cortex-A76 aarch64, 8GB, Debian 12) via pure-asm arm64 Linux `llm.asm` engine. Produce local inference binary; optional Hermes OpenAI shim later.
+Run Qwen3.5 (2B bring-up, 4B supported) on Pi 500 via pure-asm AArch64 Linux `llm.asm` engine with correct output and practical local performance. Expose it through a local OpenAI-compatible shim for Hermes; keep Hermes tool-calling verified (fail-closed, no silent fallback).
 
-## Non-goals (now)
-- Vision/mmproj.
-- Qwen4 / Qwen3.8.
-- 64k soak / full benchmark.
-- Touching `hermes-llama@8086` (d1omni/llama.cpp service).
+## Constraints
+- Work on `/mnt/usb32`; smallest complete changes (Ponytail).
+- No hours-long proofs/soaks; no 64k soak; no llama.cpp bench unless requested.
+- Prefer `nice -n 10 ... -t 2` for responsive Pi use.
+- Port `8081` reserved on this host; shim uses `8091`.
+- Do not touch `~/.hermes/config.yaml` or `~/.config/environment.d/*`.
+- Commit with eval `commit` namespace (never `git add` / raw `git commit` flow for agent work).
+- Verify every code change after the last edit with the cheapest covering checks; report checks.
 
-## Recon facts (verified)
+## Done (evidence)
+- **Models/export:** Qwen3.5 2B/4B Q4_0 v3 max4k exported+verified (`verify_export_qwen35.py` PASS). 2B max64k header-patched (`max_seq_len=65536`) is default; 4B max4k supported; 4B max64k infeasible on 8 GB (KV cache alone 16 GiB).
+- **Engine correctness:** Gated DeltaNet L2 norm (`sqrt(sum(x*x)+eps)`), full-attn/delta pointer/index fixes, mixed qkv+z sizing, Qwen3.5 chat/think-stop token IDs, decode stores generated token at `prompt[prompt_len + gen_idx - 1]`, non-chat context cap honors header up to 65536.
+- **Prefill perf (S5):** threaded projections (`36d42db`); 2tok batched prefill golden-correct (`b4a4beb`..`ac82dc4`); 4tok prefill golden-correct (`242bb29`, dispatch `4>2>1`, batched qkvz/qkv+gate/gate_up/down/out_proj via `matmul_q4_0_4tok_range`; stateful delta/full attn sequential per token). Golden `GEN_TOKENS:9419,1017,0`. Warm 19-token prefill `-t 2`: ~1334 ms (4tok) vs ~1536/1572 ms (2tok).
+- **Persistent server mode:** `main.S --server` + `qwen35_reset_state` (`d8d4dba`); shim keeps persistent `asm-llm` worker (`ASM_LLM_SERVER=1`, fallback one-shot), serialized.
+- **Shim/UX:** OpenAI-compatible `/health`, `/v1/models`, `/v1/chat/completions` (stream + non-stream), tool calls, prompt compaction (`ASM_LLM_PROMPT_CHARS` default 4000), context_length advertised (`ed76ef9`), real SSE streaming from persistent server stdout (`4c7d249`), server stderr metrics drained into `usage` (`d570795`).
+- **Perf polish:** per-request KV arena reset removed; `.qmi_bzero` widened to 8-byte stores (`c7e2a6a`). max64k server-mode steady wall ~2600 ms -> ~2000 ms (-23%); shim warm e2e ~3124 ms -> ~2390 ms for the small OK probe.
+- **Hermes:** fail-closed verification requires `--provider custom`; `scripts/verify_hermes_toolloop.sh` PASS. No silent fallback accepted.
+- **Cleanup:** LFM3 unwired/deprecated; LFM3 model files/delegate wiring removed. `qwen35-shim` healthy on `127.0.0.1:8091`.
 
-### Reuse in repo
-- `scripts/export_weights.py` already exports Qwen3.5 v3 (`--quant q4_0|q8_0`, HF safetensors dir). v3 spec: `scripts/ASMBIN_V3.md`.
-- Verifiers: `scripts/verify_export_qwen35.py`, `scripts/test_verify_export_qwen35.py`.
-- Ref/golden: `scripts/qwen35/ref_numpy.py` (2B float32 reference), `scripts/qwen35/golden_2b.json`.
-- x86 qwen35 algorithm refs exist (baremetal/sm86/gfx) — reference only.
+## Verification (current gate set)
+Run from `src/` after code changes:
 
-### Missing (arm64 Linux target)
-- `01-qwen3-inference/arm64/`: no v3 loader/dispatch, no `qwen35.inc/forward`, no DeltaNet, no Qwen3.5 gated full-attn path, no Qwen3.5 chat-template wiring.
-
-### Model dims (HF configs)
-
-| | Qwen3.5-2B | Qwen3.5-4B |
-|---|---:|---:|
-| layers (full/linear) | 24 (6/18) | 32 (8/24) |
-| pattern | 3 linear + 1 full (`full_attention_interval=4`) | same |
-| dim / hidden | 2048 / 6144 | 2560 / 9216 |
-| heads kv / head_dim | 8/2 / 256 | 16/4 / 256 |
-| linear k/v heads (kdim/vdim) | 16/16 (128/128) | 16/32 (128/128) (**v>k**) |
-| conv_k / rot_dim | 4 / 64 | 4 / 64 |
-| vocab / tie / eps / theta | 248320 / true / 1e-6 / 10M | same |
-| mRoPE | interleaved, section [11,11,10], partial_rotary 0.25 | same |
-| q4_0 alignment | ok | ok |
-
-### Memory estimate (Q4_0 proj + Q8 emb)
-- 2B weights ~1.22 GiB; 4B ~2.45 GiB (rough).
-- Full-attn KV (fp16 K/V, full layers only): 2B 12 KB/tok (4k=48 MB), 4B 32 KB/tok (4k=128 MB, 8k=256 MB).
-- DeltaNet fixed state (4B): S = 24 * 32 * 128 * 128 * 4B ~= 48 MB; conv ring ~= 2.3 MB.
-- 4B @4k ctx ~2.8–3.1 GiB total => fits 8GB. Use Q4_0, cap `max_seq` (4k bring-up, 8k target).
-
-### GGUF tensor map (unsloth Qwen3.5-4B-Q4_0.gguf, verified)
-- Common: `token_embd.weight` Q6_K [2560,248320], `output_norm.weight` F32 [2560].
-- Linear (DeltaNet) layers: `attn_norm`, `attn_qkv` Q4_0 [2560,8192], `attn_gate` Q4_0 [2560,4096], `ssm_a` F32 [32], `ssm_alpha.weight` Q8_0 [2560,32], `ssm_beta.weight` Q8_0 [2560,32], `ssm_conv1d.weight` F32 [4,8192], `ssm_dt.bias` F32 [32], `ssm_norm.weight` F32 [128], `ssm_out.weight` Q? [4096,2560], ffn/post_norm.
-- Full layers (3,7,11,15,19,23,27,31): `attn_q` Q4_0 [2560,8192], `attn_k` Q4_0 [2560,1024], `attn_v` Q4_0 [2560,1024], `attn_output` Q4_0 [4096,2560], `attn_q_norm` F32 [256], `attn_k_norm` F32 [256], ffn/post_norm.
-- Note: GGUF is mixed-quant (Q4_0/Q4_1/Q8_0/Q6_K/F32) and HF-name-mapped exporter expects HF safetensors. **Decision:** P1a use HF safetensors + existing exporter (2B first). P1b for 4B: temp-download HF on `/` (18G free) then delete after export, or add GGUF->v3 backend (only if disk blocks).
-
-## Roadmap (gates per phase)
-
-### P0 — recon/de-risk (this step)
-- [x] Confirm dims/GGUF tensor map/memory fit.
-- [ ] Read `ref_numpy.py` fully + v3 spec fully + exporter v3 path; DeltaNet invariant checklist.
-- [ ] Lock export source/quant/ctx defaults.
-- Gate: plan + decision recorded.
-
-### P1 — export + verify (2B first, then 4B)
-- [ ] 2B HF safetensors (4.55GB) downloaded temp (`/tmp`/`/`), export v3 Q4_0, verify with `verify_export_qwen35.py`, delete HF source.
-- [ ] 4B HF safetensors (9.3GB) temp on `/` or GGUF backend; export v3 Q4_0, verify.
-- [ ] Record SHA256/sizes in plan.
-- Gate: verifier PASS (2B mandatory, 4B artifact).
-
-### P2 — arm64 v3 loader/dispatch scaffold
-- [ ] `qwen35.inc` + constants + v3 header/desc parse.
-- [ ] arena: full-attn KV only for full layers; DeltaNet fixed S + conv ring; scratch/logits.
-- [ ] `main.S`/`transformer.S` dispatch v3; tokenizer ids from header; chat template/no-think default.
-- Gate: loads 2B/4B, no crash; `make ... DOTPROD=1 THREADS=1 TEXT=1 smoke` (Qwen3) + LFM3 parity green.
-
-### P3 — full-attn layer (scalar-correct first)
-- [ ] q/gate deinterleave per head, QK norm, partial RoPE rot_dim=64, GQA 16/4 head_dim 256, attn_output_gate before o_proj, residual.
-- Gate: layer/token parity on 2B small case; Qwen3/LFM3 green.
-
-### P4 — Gated DeltaNet layer (highest risk)
-- [ ] conv4 tap-major [4][C] + SiLU, q/k/v/z split, l2n(q)/sqrt(LD)+l2n(k), a/b/negExpA/softplus decay, recurrent S update with 32v/16k head ratio, gated norm*w*silu(z), out_proj.
-- [ ] scalar-correct then NEON.
-- Gate: parity vs ref_numpy/golden 2B.
-
-### P5 — end-to-end 2B parity → 4B bring-up
-- [ ] 2B greedy golden token IDs match (arm64).
-- [ ] 4B run on Pi (RSS/latency, capped ctx), bounded coherent output + reference parity.
-- [ ] perf after correctness (reuse Q4 matmul/thread pattern).
-- Gate: 2B golden PASS; 4B no OOM/crash + sane output; Qwen3/LFM3 green.
-
-### P6 — optional Hermes shim
-- [ ] local OpenAI chat_completions shim + Hermes provider config. Experimental text-only.
-
-## Invariants checklist (from ref_numpy/spec)
-- Norm: `x * rsqrt(mean(x*x)+eps) * (1+w)` (baked in v3 except DeltaNet gnorm_w plain).
-- Full attn: q_proj per-head interleaved `[q_h(256)|gate_h(256)]`; deinterleave to q and gate blocks. QK norm before RoPE. Partial RoPE: rotate first 64 dims only, pairs (i,i+32), angles `pos * inv_freq[i]`, `inv_freq[i]=theta^(-2i/rot_dim)`, theta=10M.
-- Scale = `head_dim^-0.5 = 256^-0.5 = 1/16`.
-- Gate: `o = o * sigmoid(gate)` before o_proj.
-- DeltaNet: mixed=qkv@x; z=z_proj; a/b projections. conv over last 4 (tap-major [4][C], no bias) then SiLU. q/k/v split head-major. q=l2n(q)/sqrt(LD), k=l2n(k). beta=sigmoid(b), g = -exp(A_log)*softplus(a+dt_bias). S per (key-group) [128,128] fp32: `S=S*exp(g); kv=S.T@k; delta=(v-kv)*beta; S=S+outer(k,delta); o=S.T@q`. output=`rms(o)*norm_w*silu(z)`.
-- **4B head ratio:** 32 value heads / 16 key heads => value head h uses key head `h*Hk/Hv`.
-
-## Delegation / execution rules
-- Main agent owns integration, verification, commits (eval `commit` namespace).
-- `opencode` for read-only scouting/judge; `mcode` judge before idle when available; `codex exec` fallback. `commandcode` only interactive.
-- No parallel source-file edits by subagents.
-- Every phase touching shared code: Qwen3 smoke + LFM3 parity green.
-
-## Commands
 ```sh
-# export (HF dir)
-python3 scripts/export_weights.py --model-dir <hf_dir> --out <out.asmbin> --max-seq-len 4096 --quant q4_0
-python3 scripts/verify_export_qwen35.py --model-dir <hf_dir> --asmbin <out.asmbin>
-
-# arm64 build/check
 make -C 01-qwen3-inference/arm64 DOTPROD=1 THREADS=1 TEXT=1 PREFILL=1 all
 make -C 01-qwen3-inference/arm64 DOTPROD=1 THREADS=1 TEXT=1 PREFILL=1 check
+python3 scripts/test_qwen35_runtime.py 01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm
+python3 scripts/test_qwen35_chat.py 01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm
+python3 scripts/test_loader_guards.py 01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm
+python3 scripts/test_shim_smoke.py
 ```
+
+Live smoke:
+```sh
+curl -s http://127.0.0.1:8091/health
+curl -s http://127.0.0.1:8091/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model":"qwen35-2b","messages":[{"role":"user","content":"Reply with just: OK"}],"max_tokens":8,"temperature":0}'
+```
+
+## Stages
+
+### S0 — Baseline green (maintain) [PASS]
+Exit: build+check+qwen35 runtime/chat+loader guards+shim smoke pass; shim `/health` ok.
+
+### S1 — Core perf/UX slices [DONE]
+Exit: 4tok prefill golden-correct; persistent server mode; streaming; usage metrics; KV-reset cost removed; pushed; shim restarted.
+
+### S2 — Plan/docs polish [THIS]
+Exit: this plan reflects real state, constraints, gates, and remaining work; stale claims not treated as authoritative.
+
+### S3 — Verification sweep [NEXT]
+Work: rerun gate set on current head; confirm shim healthy; record exact results.
+Exit: all gate commands above pass on `c7e2a6a`+ (or current head) with no code changes needed.
+
+### S4 — External judge pass (mcode) [REQUIRED BEFORE IDLE]
+Work: run `mcode exec` read-only judge with this plan + git status/log + gate results + risks; address actionable findings within constraints.
+Exit: judge reports no actionable blocker, or remaining items are explicitly blocked/by-constraint with evidence.
+
+### S5 — Final handoff [READY WHEN S4 PASS]
+Exit: clean `src` tree, pushed, shim healthy on 8091, plan current, judge satisfied.
+
+## Remaining candidates (only if real/measured)
+- Decode is near memory-bandwidth roofline on 2B Q4_0; low ROI for asm micro-scheduling (Slothy has no A76/SDOT model here).
+- Thread sweep showed `-t 3` ~10% faster than `-t 2` on 25-token warm prefill (median 1534 vs 1701 ms) but flat/noisy decode; keep default `-t 2` for responsiveness unless user requests change.
+- 4B max64k remains infeasible on 8 GB.
+- Server streaming is incremental stdout chunks (real), not per-token engine protocol.
+
+## Judge / legwork protocol
+- **Before going idle at any stage boundary:** run `mcode exec` (read-only, bounded timeout) as judge/steer; include plan, diff/status/log, gate results, and explicit rubric. Do not yield if judge gives an actionable in-scope fix.
+- **commandcode:** available for read-only legwork (`commandcode -p -t -m deepseek/deepseek-v4.1-flash --permission-mode dont-ask ...`); verify no repo changes after.
+- **opencode:** CLI present but currently unusable here (workspace model access disabled / balance empty / `opencode-go` provider not configured in CLI); do not claim opencode legwork unless/until access works.
+- **omp subagents:** may be used for read-only scouting/mechanical isolated tasks; no parallel source-file edits.
+- After any code edit: rebuild/check the smallest covering gate set, then rerun S4 judge before idle.
