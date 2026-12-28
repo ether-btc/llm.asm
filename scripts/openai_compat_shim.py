@@ -134,7 +134,8 @@ def _ensure_server(model_path: str) -> subprocess.Popen[bytes]:
     return _SERVER_PROC
 
 
-def _server_request(model_path: str, prompt: str, system: str, max_tokens: int, temp_hundredths: int, timeout_s: int) -> str:
+def _server_request_stream(model_path: str, prompt: str, system: str, max_tokens: int, temp_hundredths: int, timeout_s: int):
+    """Yield decoded text chunks from persistent engine until @@EOR."""
     prompt_b = prompt.encode("utf-8", errors="replace")
     system_b = system.encode("utf-8", errors="replace")
     header = f"{max_tokens} {temp_hundredths} {len(system_b)} {len(prompt_b)}\n".encode("ascii")
@@ -151,33 +152,49 @@ def _server_request(model_path: str, prompt: str, system: str, max_tokens: int, 
             assert p.stdin is not None and p.stdout is not None
             p.stdin.write(header + system_b + prompt_b)
             p.stdin.flush()
-        out = bytearray()
-        while True:
-            if time.time() > deadline:
-                _kill_server_locked()
-                raise subprocess.TimeoutExpired(["asm-llm-server"], timeout_s, output=out.decode("utf-8", errors="replace"))
-            try:
-                chunk = os.read(p.stdout.fileno(), 4096)
-            except Exception:
-                chunk = b""
-            if not chunk:
-                rc = p.poll()
-                err = b""
+        buf = bytearray()
+        sentinel = b"\n@@EOR\n"
+        done = False
+        try:
+            while True:
+                if time.time() > deadline:
+                    _kill_server_locked()
+                    raise subprocess.TimeoutExpired(["asm-llm-server"], timeout_s, output=buf.decode("utf-8", errors="replace"))
                 try:
-                    if p.stderr:
-                        err = os.read(p.stderr.fileno(), 65536) or b""
+                    chunk = os.read(p.stdout.fileno(), 4096)
                 except Exception:
-                    pass
+                    chunk = b""
+                if not chunk:
+                    rc = p.poll()
+                    err = b""
+                    try:
+                        if p.stderr:
+                            err = os.read(p.stderr.fileno(), 65536) or b""
+                    except Exception:
+                        pass
+                    _kill_server_locked()
+                    raise RuntimeError((err.decode("utf-8", errors="replace") or f"server exited rc={rc}").strip())
+                buf.extend(chunk)
+                if sentinel in buf:
+                    idx = buf.find(sentinel)
+                    if idx > 0:
+                        yield bytes(buf[:idx]).decode("utf-8", errors="replace")
+                    done = True
+                    return
+                keep = len(sentinel) - 1
+                if len(buf) > keep:
+                    emit = bytes(buf[:-keep])
+                    del buf[:-keep]
+                    if emit:
+                        yield emit.decode("utf-8", errors="replace")
+        finally:
+            if not done:
+                # client/reader aborted mid-stream: stale bytes would poison next request
                 _kill_server_locked()
-                raise RuntimeError((err.decode("utf-8", errors="replace") or f"server exited rc={rc}").strip())
-            out.extend(chunk)
-            if out.endswith(b"\n@@EOR\n") or out == b"@@EOR\n":
-                break
-        if out.endswith(b"\n@@EOR\n"):
-            out = out[:-7]
-        elif out == b"@@EOR\n":
-            out = out[:-6]
-        return out.decode("utf-8", errors="replace")
+
+
+def _server_request(model_path: str, prompt: str, system: str, max_tokens: int, temp_hundredths: int, timeout_s: int) -> str:
+    return "".join(_server_request_stream(model_path, prompt, system, max_tokens, temp_hundredths, timeout_s))
 
 def _content_to_text(content: Any) -> str:
     if content is None:
@@ -671,19 +688,35 @@ class Handler(BaseHTTPRequestHandler):
         created = int(t0)
         model = req["model"]
         if _server_enabled():
+            it = None
+            first = None
             try:
-                answer = _server_request(req["model_path"], req["prompt"], req["system"], req["max_tokens"], req["temp_hundredths"], req["timeout_s"])
+                it = iter(_server_request_stream(req["model_path"], req["prompt"], req["system"], req["max_tokens"], req["temp_hundredths"], req["timeout_s"]))
+                try:
+                    first = next(it)
+                except StopIteration:
+                    first = ""
             except Exception:
-                answer = None
-            if answer is not None:
+                it = None
+            if it is not None:
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(self._sse_chunk(rid, created, model, {"role": "assistant", "content": ""}, None))
-                if answer:
-                    self.wfile.write(self._sse_chunk(rid, created, model, {"content": answer}, None))
+                try:
+                    if first:
+                        self.wfile.write(self._sse_chunk(rid, created, model, {"content": first}, None))
+                        try: self.wfile.flush()
+                        except Exception: pass
+                    for chunk in it:
+                        if chunk:
+                            self.wfile.write(self._sse_chunk(rid, created, model, {"content": chunk}, None))
+                            try: self.wfile.flush()
+                            except Exception: break
+                except Exception:
+                    pass
                 self.wfile.write(self._sse_chunk(rid, created, model, {}, "stop"))
                 self.wfile.write(b"data: [DONE]\n\n")
                 try:
