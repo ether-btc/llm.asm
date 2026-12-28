@@ -377,6 +377,27 @@ decode:
     cmp     x25, x23
     cset    x2, eq
     bl      transformer_forward
+    /* server: stride checkpoint at 256-token boundaries */
+    address x8, g_server
+    ldr     x8, [x8]
+    cbz     x8, .Lno_stride_ckpt
+    address x8, q35_ckpt_base
+    ldr     x8, [x8]
+    cbz     x8, .Lno_stride_ckpt
+    tst     x25, #0xFF
+    b.ne    .Lno_stride_ckpt
+    cmp     x25, x23
+    b.hs    .Lno_stride_ckpt
+    cbz     x25, .Lno_stride_ckpt
+    mov     x0, x20
+    mov     x1, #1
+    bl      qwen35_snapshot_slot
+    address x8, srv_ckpt_pos
+    str     x25, [x8, #8]
+    address x8, srv_ckpt_valid
+    mov     x9, #1
+    str     x9, [x8, #8]
+.Lno_stride_ckpt:
     cmp     x25, x23
     b.lo    .Lprefill
     address x8, g_model_err
@@ -385,6 +406,34 @@ decode:
     mrs     x0, cntvct_el0
     address x1, time_t1
     str     x0, [x1]
+    /* server: save end-of-prefill checkpoint + prompt ids */
+    address x8, g_server
+    ldr     x8, [x8]
+    cbz     x8, .Lno_end_ckpt
+    address x8, q35_ckpt_base
+    ldr     x8, [x8]
+    cbz     x8, .Lno_end_ckpt
+    mov     x0, x20
+    mov     x1, xzr
+    bl      qwen35_snapshot_slot
+    address x8, srv_ckpt_pos
+    str     x23, [x8]
+    address x8, srv_ckpt_valid
+    mov     x9, #1
+    str     x9, [x8]
+    address x8, srv_prev_ids
+    mov     x9, xzr
+.Lsrv_save_ids:
+    cmp     x9, x23
+    b.hs    .Lsrv_save_done
+    ldr     w10, [x19, x9, lsl #2]
+    str     w10, [x8, x9, lsl #2]
+    add     x9, x9, #1
+    b       .Lsrv_save_ids
+.Lsrv_save_done:
+    address x8, srv_prev_len
+    str     x23, [x8]
+.Lno_end_ckpt:
     .ifdef TEXT
     cbnz    x28, .Lgenerated
     .endif
@@ -965,10 +1014,6 @@ decode:
     str     xzr, [x8]
     address x8, g_think_count
     str     xzr, [x8]
-    /* reset model state */
-    address x20, g_ctx
-    mov     x0, x20
-    bl      qwen35_reset_state
     /* tokenize prompt */
     address x20, g_ctx
     address x21, server_prmbuf
@@ -999,13 +1044,99 @@ decode:
     add     x25, x25, #1
     b       .Lsrv_validate
 .Lsrv_val_done:
+    /* prefix reuse: find LCP with previous prompt, pick best checkpoint */
+    mov     x25, xzr                   /* default: prefill from 0 */
+    address x8, srv_prev_len
+    ldr     x10, [x8]
+    cbz     x10, .Lsrv_full_reset
+    cmp     x23, x10
+    b.ls    .Lsrv_full_reset           /* must extend */
+    /* LCP */
+    address x11, srv_prev_ids
+    mov     x12, xzr
+.Lsrv_lcp:
+    cmp     x12, x10
+    b.hs    .Lsrv_lcp_done
+    ldr     w13, [x19, x12, lsl #2]
+    ldr     w14, [x11, x12, lsl #2]
+    cmp     w13, w14
+    b.ne    .Lsrv_lcp_done
+    add     x12, x12, #1
+    b       .Lsrv_lcp
+.Lsrv_lcp_done:
+    /* x12 = lcp */
+    /* try slot 0: end-of-prefill (exact extension) */
+    address x8, srv_ckpt_valid
+    ldr     x13, [x8]                  /* slot 0 valid */
+    cbz     x13, .Lsrv_try_stride
+    address x8, srv_ckpt_pos
+    ldr     x13, [x8]                  /* slot 0 pos */
+    cmp     x13, x10
+    b.ne    .Lsrv_try_stride           /* slot 0 must be prev_len */
+    cmp     x13, x12
+    b.hi    .Lsrv_try_stride           /* pos > lcp */
+    cmp     x13, x23
+    b.hs    .Lsrv_try_stride
+    mov     x14, xzr                   /* slot 0 */
+    mov     x25, x13
+    b       .Lsrv_restore
+.Lsrv_try_stride:
+    /* try slot 1: stride checkpoint */
+    address x8, srv_ckpt_valid
+    ldr     x13, [x8, #8]
+    cbz     x13, .Lsrv_full_reset
+    address x8, srv_ckpt_pos
+    ldr     x13, [x8, #8]
+    cmp     x13, x12
+    b.hi    .Lsrv_full_reset
+    cmp     x13, x23
+    b.hs    .Lsrv_full_reset
+    cbz     x13, .Lsrv_full_reset
+    mov     x14, #1
+    mov     x25, x13
+    b       .Lsrv_restore
+.Lsrv_restore:
+    /* restore S/conv from checkpoint; invalidate stale checkpoints */
+    address x20, g_ctx
+    mov     x0, x20
+    mov     x1, x14
+    bl      qwen35_restore_slot
+    /* invalidate slot 0 (end checkpoint) - will be regenerated */
+    address x8, srv_ckpt_valid
+    str     xzr, [x8]
+    address x8, srv_ckpt_pos
+    str     xzr, [x8]
+    /* invalidate slot 1 if its pos > restored pos */
+    address x8, srv_ckpt_pos
+    ldr     x9, [x8, #8]
+    cmp     x9, x25
+    b.ls    .Lsrv_prefill_go
+    address x8, srv_ckpt_valid
+    str     xzr, [x8, #8]
+    address x8, srv_ckpt_pos
+    str     xzr, [x8, #8]
+    b       .Lsrv_prefill_go
+.Lsrv_full_reset:
+    address x20, g_ctx
+    mov     x0, x20
+    bl      qwen35_reset_state
+    /* invalidate all checkpoints */
+    address x8, srv_ckpt_valid
+    str     xzr, [x8]
+    str     xzr, [x8, #8]
+    address x8, srv_ckpt_pos
+    str     xzr, [x8]
+    str     xzr, [x8, #8]
+    mov     x25, xzr
+.Lsrv_prefill_go:
+    address x8, g_init_prompt_len
+    ldr     x23, [x8]                  /* reload prompt_len */
     mrs     x0, cntvct_el0
     address x1, time_t0
     str     x0, [x1]
     mrs     x0, cntfrq_el0
     address x1, time_freq
     str     x0, [x1]
-    mov     x25, xzr
     mov     x26, xzr
     b       .Lprefill
 .Lsrv_bad:
@@ -1436,7 +1567,14 @@ server_sysbuf:
     .space 8192
 server_prmbuf:
     .space 16384
+srv_prev_ids:
+    .space MAX_PROMPT_TOKENS * 4
     .balign 8
+srv_prev_len: .quad 0
+srv_ckpt_pos:
+    .quad 0, 0
+srv_ckpt_valid:
+    .quad 0, 0
 time_t0: .quad 0
 time_t1: .quad 0
 time_t2: .quad 0

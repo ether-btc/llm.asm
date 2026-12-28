@@ -561,6 +561,70 @@ qwen35_model_init:
     /* Arena is anonymous MAP_PRIVATE: kernel zero-fills pages. KV/S/conv are
        already zero at init; runtime reset (qwen35_reset_state) clears S/conv
        between requests. Skip the redundant 1.5+ GiB init memset on 64k models. */
+    /* allocate S/conv checkpoints for server prefix reuse (5 slots) */
+    ldr     x11, [x19, #Q35_CTX_LAYER_META]
+    mov     x12, xzr
+    mov     x25, xzr                    /* slot_bytes */
+    mov     w14, w24
+.qmi_ckpt_size:
+    cmp     x12, x14
+    b.hs    .qmi_ckpt_alloc
+    mov     x15, #Q35_LM_SIZE
+    madd    x16, x12, x15, x11
+    ldr     w15, [x16, #Q35_LM_TYPE]
+    cbz     w15, .qmi_ckpt_next
+    ldr     w4, [x20, #V3_HDR_CONV_K]
+    sub     w4, w4, #1
+    ldr     w5, [x20, #V3_HDR_N_LIN_K_HEADS]
+    ldr     w6, [x20, #V3_HDR_LIN_K_DIM]
+    mul     w5, w5, w6
+    ldr     w6, [x20, #V3_HDR_N_LIN_V_HEADS]
+    ldr     w7, [x20, #V3_HDR_LIN_V_DIM]
+    mul     w6, w6, w7
+    add     w5, w5, w5
+    add     w5, w5, w6
+    mul     w4, w4, w5
+    uxtw    x4, w4
+    lsl     x4, x4, #2
+    add     x4, x4, #63
+    and     x4, x4, #-64
+    add     x25, x25, x4
+    ldr     w4, [x20, #V3_HDR_N_LIN_V_HEADS]
+    ldr     w6, [x20, #V3_HDR_LIN_K_DIM]
+    ldr     w7, [x20, #V3_HDR_LIN_V_DIM]
+    mul     w4, w4, w6
+    mul     w4, w4, w7
+    uxtw    x4, w4
+    lsl     x4, x4, #2
+    add     x4, x4, #63
+    and     x4, x4, #-64
+    add     x25, x25, x4
+.qmi_ckpt_next:
+    add     x12, x12, #1
+    b       .qmi_ckpt_size
+.qmi_ckpt_alloc:
+    cbz     x25, .qmi_ckpt_off
+    mov     x26, #2                     /* nslots: 0=end, 1=stride */
+    mul     x0, x25, x26
+    bl      sys_mmap_anon
+    cmp     x0, #0
+    b.lt    .qmi_ckpt_off
+    adrl    x9, q35_ckpt_base
+    str     x0, [x9]
+    adrl    x9, q35_ckpt_slot_bytes
+    str     x25, [x9]
+    adrl    x9, q35_ckpt_nslots
+    mov     x10, #2
+    str     x10, [x9]
+    b       .qmi_ckpt_done
+.qmi_ckpt_off:
+    adrl    x9, q35_ckpt_base
+    str     xzr, [x9]
+    adrl    x9, q35_ckpt_slot_bytes
+    str     xzr, [x9]
+    adrl    x9, q35_ckpt_nslots
+    str     xzr, [x9]
+.qmi_ckpt_done:
     mov     x0, xzr
     b       .qmi_ret
 
@@ -633,6 +697,170 @@ qwen35_reset_state:
     ldp     x29, x30, [sp], #80
     ret
 
+/* Snapshot/restore S/conv state for server prefix reuse.
+ * x0 = ctx, x1 = slot index. No-op if ckpt not allocated or slot out of range. */
+    .globl qwen35_snapshot_slot
+qwen35_snapshot_slot:
+    stp     x29, x30, [sp, #-96]!
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    stp     x27, x28, [sp, #80]
+    mov     x19, x0
+    mov     x22, x1                     /* slot */
+    adrl    x9, q35_ckpt_base
+    ldr     x21, [x9]
+    cbz     x21, .qss_done
+    adrl    x9, q35_ckpt_nslots
+    ldr     x10, [x9]
+    cmp     x22, x10
+    b.hs    .qss_done
+    adrl    x9, q35_ckpt_slot_bytes
+    ldr     x10, [x9]
+    madd    x21, x22, x10, x21          /* dst cursor */
+    ldr     x20, [x19, #CTX_MMAP_BASE]
+    ldr     w24, [x19, #CTX_N_LAYERS]
+    ldr     x11, [x19, #Q35_CTX_LAYER_META]
+    mov     x12, xzr
+.qss_loop:
+    cmp     x12, x24
+    b.hs    .qss_done
+    mov     x13, #Q35_LM_SIZE
+    madd    x16, x12, x13, x11
+    ldr     w15, [x16, #Q35_LM_TYPE]
+    cbz     w15, .qss_next              /* full-attn: no S/conv */
+    /* conv bytes */
+    ldr     w4, [x20, #V3_HDR_CONV_K]
+    sub     w4, w4, #1
+    ldr     w5, [x20, #V3_HDR_N_LIN_K_HEADS]
+    ldr     w6, [x20, #V3_HDR_LIN_K_DIM]
+    mul     w5, w5, w6
+    ldr     w6, [x20, #V3_HDR_N_LIN_V_HEADS]
+    ldr     w7, [x20, #V3_HDR_LIN_V_DIM]
+    mul     w6, w6, w7
+    add     w5, w5, w5
+    add     w5, w5, w6
+    mul     w4, w4, w5
+    uxtw    x4, w4
+    lsl     x4, x4, #2
+    add     x4, x4, #63
+    and     x4, x4, #-64
+    mov     x25, x4
+    mov     x0, x21
+    ldr     x1, [x16, #Q35_LM_STATE_BASE]
+    mov     x2, x25
+    bl      .qmi_bcopy
+    add     x21, x21, x25
+    /* S bytes */
+    ldr     w4, [x20, #V3_HDR_N_LIN_V_HEADS]
+    ldr     w6, [x20, #V3_HDR_LIN_K_DIM]
+    ldr     w7, [x20, #V3_HDR_LIN_V_DIM]
+    mul     w4, w4, w6
+    mul     w4, w4, w7
+    uxtw    x4, w4
+    lsl     x4, x4, #2
+    add     x4, x4, #63
+    and     x4, x4, #-64
+    mov     x25, x4
+    mov     x0, x21
+    ldr     x1, [x16, #Q35_LM_KV_BASE]
+    mov     x2, x25
+    bl      .qmi_bcopy
+    add     x21, x21, x25
+.qss_next:
+    add     x12, x12, #1
+    b       .qss_loop
+.qss_done:
+    ldp     x27, x28, [sp, #80]
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #96
+    ret
+
+    .globl qwen35_restore_slot
+qwen35_restore_slot:
+    stp     x29, x30, [sp, #-96]!
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    stp     x27, x28, [sp, #80]
+    mov     x19, x0
+    mov     x22, x1
+    adrl    x9, q35_ckpt_base
+    ldr     x21, [x9]
+    cbz     x21, .qrsn_done
+    adrl    x9, q35_ckpt_nslots
+    ldr     x10, [x9]
+    cmp     x22, x10
+    b.hs    .qrsn_done
+    adrl    x9, q35_ckpt_slot_bytes
+    ldr     x10, [x9]
+    madd    x21, x22, x10, x21
+    ldr     x20, [x19, #CTX_MMAP_BASE]
+    ldr     w24, [x19, #CTX_N_LAYERS]
+    ldr     x11, [x19, #Q35_CTX_LAYER_META]
+    mov     x12, xzr
+.qrsn_loop:
+    cmp     x12, x24
+    b.hs    .qrsn_done
+    mov     x13, #Q35_LM_SIZE
+    madd    x16, x12, x13, x11
+    ldr     w15, [x16, #Q35_LM_TYPE]
+    cbz     w15, .qrsn_next
+    /* conv bytes */
+    ldr     w4, [x20, #V3_HDR_CONV_K]
+    sub     w4, w4, #1
+    ldr     w5, [x20, #V3_HDR_N_LIN_K_HEADS]
+    ldr     w6, [x20, #V3_HDR_LIN_K_DIM]
+    mul     w5, w5, w6
+    ldr     w6, [x20, #V3_HDR_N_LIN_V_HEADS]
+    ldr     w7, [x20, #V3_HDR_LIN_V_DIM]
+    mul     w6, w6, w7
+    add     w5, w5, w5
+    add     w5, w5, w6
+    mul     w4, w4, w5
+    uxtw    x4, w4
+    lsl     x4, x4, #2
+    add     x4, x4, #63
+    and     x4, x4, #-64
+    mov     x25, x4
+    ldr     x0, [x16, #Q35_LM_STATE_BASE]
+    mov     x1, x21
+    mov     x2, x25
+    bl      .qmi_bcopy
+    add     x21, x21, x25
+    /* S bytes */
+    ldr     w4, [x20, #V3_HDR_N_LIN_V_HEADS]
+    ldr     w6, [x20, #V3_HDR_LIN_K_DIM]
+    ldr     w7, [x20, #V3_HDR_LIN_V_DIM]
+    mul     w4, w4, w6
+    mul     w4, w4, w7
+    uxtw    x4, w4
+    lsl     x4, x4, #2
+    add     x4, x4, #63
+    and     x4, x4, #-64
+    mov     x25, x4
+    ldr     x0, [x16, #Q35_LM_KV_BASE]
+    mov     x1, x21
+    mov     x2, x25
+    bl      .qmi_bcopy
+    add     x21, x21, x25
+.qrsn_next:
+    add     x12, x12, #1
+    b       .qrsn_loop
+.qrsn_done:
+    ldp     x27, x28, [sp, #80]
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #96
+    ret
+
 .qmi_bzero:
     /* x0=ptr, x1=bytes (multiple of 8 not required) */
     cbz     x1, 9f
@@ -646,6 +874,25 @@ qwen35_reset_state:
     subs    x1, x1, #1
     b.ne    8b
 9:  ret
+
+.qmi_bcopy:
+    /* x0=dst, x1=src, x2=bytes */
+    cbz     x2, .Lbcpy_done
+.Lbcpy_qw:
+    cmp     x2, #8
+    b.lo    .Lbcpy_b
+    ldr     x3, [x1], #8
+    str     x3, [x0], #8
+    sub     x2, x2, #8
+    cbnz    x2, .Lbcpy_qw
+    ret
+.Lbcpy_b:
+    ldrb    w3, [x1], #1
+    strb    w3, [x0], #1
+    subs    x2, x2, #1
+    b.ne    .Lbcpy_b
+.Lbcpy_done:
+    ret
 
 .qmi_bad:
     adrl    x9, .Lerr_bad_v3
@@ -3314,3 +3561,9 @@ q35_work_c:   .quad 0
 q35_work_d:   .quad 0
 q35_skip_outproj: .quad 0
 q35_skip_qkvz: .quad 0
+    .globl q35_ckpt_base
+q35_ckpt_base: .quad 0
+    .globl q35_ckpt_slot_bytes
+q35_ckpt_slot_bytes: .quad 0
+    .globl q35_ckpt_nslots
+q35_ckpt_nslots: .quad 0
