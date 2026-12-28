@@ -633,6 +633,8 @@ qwen35_model_init:
     .set QF_BASE, 136
     .set QF_NL,   144
     .set QF_EPS,  152
+    .set QF_SCRATCH_LR, 160
+    .set QF_POS1, 192
 .global qwen35_forward_2tok
 qwen35_forward_2tok:
     stp     x29, x30, [sp, #-256]!
@@ -658,7 +660,7 @@ qwen35_forward_2tok:
     str     w9, [sp, #QF_EPS]
     ldr     x9, [sp, #QF_POS]
     add     x9, x9, #1
-    str     x9, [sp, #192]                  /* pos+1 */
+    str     x9, [sp, #QF_POS1]                 /* pos+1 */
 
     /* embed tok0 -> BUF_X */
     ldr     x23, [x19, #Q35_CTX_BUF_X]
@@ -818,7 +820,7 @@ qwen35_forward:
     b       .qf_layer_loop
 
 .qf_layer_attn_body:
-    str     x30, [sp, #160]
+    str     x30, [sp, #QF_SCRATCH_LR]
     /* in_norm */
     ldr     x0, [x19, #Q35_CTX_BUF_XN]
     ldr     x1, [x19, #Q35_CTX_BUF_X]
@@ -835,11 +837,11 @@ qwen35_forward:
 .qf_do_delta:
     bl      .qf_delta_net
 .qf_after_attn:
-    ldr     x30, [sp, #160]
+    ldr     x30, [sp, #QF_SCRATCH_LR]
     ret
 
 .qf_layer_mlp_body:
-    str     x30, [sp, #160]
+    str     x30, [sp, #QF_SCRATCH_LR]
     /* post_norm */
     ldr     x26, [sp, #QF_LP]
     ldr     x0, [x19, #Q35_CTX_BUF_XN]
@@ -885,7 +887,7 @@ qwen35_forward:
     ldr     x1, [x19, #Q35_CTX_BUF_TMP]
     ldr     w2, [x19, #CTX_DIM]
     bl      .qf_add_f32
-    ldr     x30, [sp, #160]
+    ldr     x30, [sp, #QF_SCRATCH_LR]
     ret
 
 .qf_silu_mul_hidden:
@@ -923,7 +925,7 @@ qwen35_forward:
 
 .qf_layer_mlp_body_2tok:
     /* tok0 in BUF_X/XN/UP/TMP/WORK_A, tok1 in q35_buf_x1/xn1/up1/tmp1/WORK_B */
-    str     x30, [sp, #160]
+    str     x30, [sp, #QF_SCRATCH_LR]
     /* post_norm tok0 */
     ldr     x26, [sp, #QF_LP]
     ldr     x0, [x19, #Q35_CTX_BUF_XN]
@@ -1007,11 +1009,11 @@ qwen35_forward:
     adrp    x1, q35_buf_tmp1; add x1, x1, :lo12:q35_buf_tmp1; ldr x1, [x1]
     ldr     w2, [x19, #CTX_DIM]
     bl      .qf_add_f32
-    ldr     x30, [sp, #160]
+    ldr     x30, [sp, #QF_SCRATCH_LR]
     ret
 
 .qf_delta_net_2tok:
-    str     x30, [sp, #160]
+    str     x30, [sp, #QF_SCRATCH_LR]
     /* in_norm tok0 -> BUF_XN */
     ldr     x26, [sp, #QF_LP]
     ldr     x0, [x19, #Q35_CTX_BUF_XN]
@@ -1084,12 +1086,12 @@ qwen35_forward:
     bl      .qf_copy_f32
     /* tok1: swap, pos+1, run */
     bl      .qf_swap_x_x1
-    ldr     x9, [sp, #192]; str x9, [sp, #QF_POS]
+    ldr     x9, [sp, #QF_POS1]; str x9, [sp, #QF_POS]
     ldr     x26, [sp, #QF_LP]
     bl      .qf_delta_net
     /* restore swap/pos/flags */
     bl      .qf_swap_x_x1
-    ldr     x9, [sp, #192]; sub x9, x9, #1; str x9, [sp, #QF_POS]
+    ldr     x9, [sp, #QF_POS1]; sub x9, x9, #1; str x9, [sp, #QF_POS]
     adrp    x9, q35_skip_qkvz; add x9, x9, :lo12:q35_skip_qkvz
     str     xzr, [x9]
     adrp    x9, q35_skip_outproj; add x9, x9, :lo12:q35_skip_outproj
@@ -1124,11 +1126,11 @@ qwen35_forward:
     adrp    x1, q35_buf_up1; add x1, x1, :lo12:q35_buf_up1; ldr x1, [x1]
     ldr     w2, [x19, #CTX_DIM]
     bl      .qf_add_f32
-    ldr     x30, [sp, #160]
+    ldr     x30, [sp, #QF_SCRATCH_LR]
     ret
 
 .qf_full_attn_2tok:
-    str     x30, [sp, #160]
+    str     x30, [sp, #QF_SCRATCH_LR]
     /* in_norm tok0 -> BUF_XN */
     ldr     x26, [sp, #QF_LP]
     ldr     x0, [x19, #Q35_CTX_BUF_XN]
@@ -1246,12 +1248,12 @@ qwen35_forward:
     bl      .qf_copy_f32
     /* tok1 */
     bl      .qf_swap_x_x1
-    ldr     x9, [sp, #192]; str x9, [sp, #QF_POS]
+    ldr     x9, [sp, #QF_POS1]; str x9, [sp, #QF_POS]
     ldr     x26, [sp, #QF_LP]
     bl      .qf_full_attn
     /* restore */
     bl      .qf_swap_x_x1
-    ldr     x9, [sp, #192]; sub x9, x9, #1; str x9, [sp, #QF_POS]
+    ldr     x9, [sp, #QF_POS1]; sub x9, x9, #1; str x9, [sp, #QF_POS]
     adrp    x9, q35_skip_qkvz; add x9, x9, :lo12:q35_skip_qkvz
     str     xzr, [x9]
     adrp    x9, q35_skip_outproj; add x9, x9, :lo12:q35_skip_outproj
@@ -1286,7 +1288,7 @@ qwen35_forward:
     adrp    x1, q35_buf_up1; add x1, x1, :lo12:q35_buf_up1; ldr x1, [x1]
     ldr     w2, [x19, #CTX_DIM]
     bl      .qf_add_f32
-    ldr     x30, [sp, #160]
+    ldr     x30, [sp, #QF_SCRATCH_LR]
     ret
 
 .qf_layers_done:
