@@ -630,6 +630,88 @@ qwen35_model_init:
     mov     x0, xzr
     b       .qmi_ret
 
+
+    .globl qwen35_reset_state
+qwen35_reset_state:
+    stp     x29, x30, [sp, #-80]!
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    mov     x19, x0                 /* ctx */
+    ldr     x20, [x19, #CTX_MMAP_BASE]
+    ldr     w24, [x19, #CTX_N_LAYERS]
+    ldr     x11, [x19, #Q35_CTX_LAYER_META]
+    mov     x12, xzr
+.qrs_zero_layers:
+    cmp     x12, x24
+    b.hs    .qrs_zero_done
+    mov     x13, #Q35_LM_SIZE
+    madd    x16, x12, x13, x11
+    ldr     w15, [x16, #Q35_LM_TYPE]
+    cbnz    w15, .qrs_zero_linear
+    /* full attn: zero K and V */
+    ldr     w4, [x20, #HDR_N_KV_HEADS]
+    ldr     w5, [x20, #HDR_HEAD_DIM]
+    mul     w4, w4, w5
+    ldr     x5, [x19, #CTX_MAX_SEQ]
+    mul     x4, x4, x5
+    lsl     x4, x4, #2
+    add     x4, x4, #63
+    and     x4, x4, #-64
+    ldr     x0, [x16, #Q35_LM_KV_BASE]
+    mov     x1, x4
+    mov     x25, x4
+    bl      .qmi_bzero
+    ldr     x0, [x16, #Q35_LM_KV_BASE]
+    add     x0, x0, x25
+    mov     x1, x25
+    bl      .qmi_bzero
+    b       .qrs_zero_next
+.qrs_zero_linear:
+    /* conv state */
+    ldr     w4, [x20, #V3_HDR_CONV_K]
+    sub     w4, w4, #1
+    ldr     w5, [x20, #V3_HDR_N_LIN_K_HEADS]
+    ldr     w6, [x20, #V3_HDR_LIN_K_DIM]
+    mul     w5, w5, w6
+    ldr     w6, [x20, #V3_HDR_N_LIN_V_HEADS]
+    ldr     w7, [x20, #V3_HDR_LIN_V_DIM]
+    mul     w6, w6, w7
+    add     w5, w5, w5
+    add     w5, w5, w6
+    mul     w4, w4, w5
+    uxtw    x4, w4
+    lsl     x4, x4, #2
+    add     x4, x4, #63
+    and     x4, x4, #-64
+    ldr     x0, [x16, #Q35_LM_STATE_BASE]
+    mov     x1, x4
+    bl      .qmi_bzero
+    /* S state */
+    ldr     w4, [x20, #V3_HDR_N_LIN_V_HEADS]
+    ldr     w6, [x20, #V3_HDR_LIN_K_DIM]
+    ldr     w7, [x20, #V3_HDR_LIN_V_DIM]
+    mul     w4, w4, w6
+    mul     w4, w4, w7
+    uxtw    x4, w4
+    lsl     x4, x4, #2
+    add     x4, x4, #63
+    and     x4, x4, #-64
+    ldr     x0, [x16, #Q35_LM_KV_BASE]
+    mov     x1, x4
+    bl      .qmi_bzero
+.qrs_zero_next:
+    add     x12, x12, #1
+    b       .qrs_zero_layers
+.qrs_zero_done:
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #80
+    ret
+
 .qmi_bzero:
     /* x0=ptr, x1=bytes (multiple of 8 not required) */
     cbz     x1, 9f

@@ -56,6 +56,7 @@ _start:
     match   no_think_opt, .Lno_think
     match   think_opt, .Lthink
     match   chat_opt, .Lchat
+    match   server_opt, .Lserver
     ldr     x1, [x19, #8]
     cbz     x1, .Lusage
     match   model_opt, .Lmodel
@@ -95,6 +96,14 @@ _start:
     cbnz    x20, .Lusage
     ldr     x20, [x19, #8]
     b       .Lnext
+ .Lserver:
+    address x8, g_server
+    ldr     x9, [x8]
+    cbnz    x9, .Lusage
+    mov     x9, #1
+    str     x9, [x8]
+    add     x19, x19, #8
+    b       .Largs
     .ifdef TEXT
 .Lraw:
     tbnz    x28, #1, .Lusage
@@ -208,8 +217,32 @@ _start:
 
 .Lparsed:
     cbz     x20, .Lusage
+    address x8, g_server
+    ldr     x9, [x8]
+    cbnz    x9, .Lserver_init
     cbz     x21, .Lusage
     cbz     x22, .Lusage
+    b       .Lparsed_args_ok
+.Lserver_init:
+    cbnz    x22, 1f
+    mov     x22, #128
+1:
+    orr     x28, x28, #1
+    mov     x0, x20
+    mov     x1, xzr
+    bl      model_init
+    cbnz    x0, .Lload_error
+    address x20, g_ctx
+    .ifdef THREADS
+    mov     x0, x26
+    bl      start_workers
+    cbz     x0, .Lsrv_ready
+    address x1, worker_error
+    b       .Lreport
+.Lsrv_ready:
+    .endif
+    b       .Lserver_wait
+.Lparsed_args_ok:
     .ifdef TEXT
     tbz     x28, #0, .Lcsv_mode
     cbnz    x23, .Lusage
@@ -317,6 +350,9 @@ decode:
     b       .Lreport
 .Lready:
     .endif
+    address x8, g_server
+    ldr     x9, [x8]
+    cbnz    x9, .Lserver_wait
     mrs     x0, cntvct_el0
     address x1, time_t0
     str     x0, [x1]
@@ -570,6 +606,15 @@ decode:
     mov     x0, #2
     address x1, newline
     bl      write_cstr
+    /* server loop */
+    address x8, g_server
+    ldr     x9, [x8]
+    cbz     x9, .Lnot_server
+    mov     x0, #1
+    address x1, server_eor
+    bl      write_cstr
+    b       .Lserver_wait
+.Lnot_server:
     /* chat loop */
     address x8, g_chat
     ldr     x9, [x8]
@@ -832,6 +877,143 @@ decode:
     address x1, chat_ctx_full
     bl      write_cstr
     /* fall through to done */
+.Lserver_wait:
+    /* header: "max_tokens temp sys_len prompt_len\n" */
+    address x1, server_hdrbuf
+    mov     x10, x1
+    add     x11, x1, #127
+.Lsrv_hdr_ch:
+    mov     x0, #0
+    mov     x1, x10
+    cmp     x10, x11
+    b.lo    1f
+    sub     x1, x11, #1
+1:  mov     x2, #1
+    bl      sys_read
+    cmp     x0, #0
+    b.le    .Lchat_done
+    ldrb    w3, [x10]
+    cmp     w3, #10
+    b.eq    .Lsrv_hdr_done
+    cmp     w3, #13
+    b.eq    .Lsrv_hdr_ch
+    add     x10, x10, #1
+    b       .Lsrv_hdr_ch
+.Lsrv_hdr_done:
+    strb    wzr, [x10]
+    address x0, server_hdrbuf
+    bl      decimal
+    mov     x22, x1                 /* max_tokens */
+    cbz     x22, .Lsrv_bad
+    cmp     w2, #' '
+    b.ne    .Lsrv_bad
+    bl      decimal
+    address x8, g_temp
+    str     x1, [x8]
+    cmp     w2, #' '
+    b.ne    .Lsrv_bad
+    bl      decimal
+    mov     x23, x1                 /* sys_len */
+    cmp     w2, #' '
+    b.ne    .Lsrv_bad
+    bl      decimal
+    mov     x24, x1                 /* prompt_len */
+    /* read system bytes */
+    address x10, server_sysbuf
+    mov     x25, x23
+.Lsrv_read_sys:
+    cbz     x25, .Lsrv_sys_done
+    mov     x0, #0
+    mov     x1, x10
+    mov     x2, x25
+    bl      sys_read
+    cmp     x0, #0
+    b.le    .Lchat_done
+    add     x10, x10, x0
+    sub     x25, x25, x0
+    b       .Lsrv_read_sys
+.Lsrv_sys_done:
+    address x9, server_sysbuf
+    strb    wzr, [x9, x23]
+    /* read prompt bytes */
+    address x10, server_prmbuf
+    mov     x25, x24
+.Lsrv_read_prm:
+    cbz     x25, .Lsrv_prm_done
+    mov     x0, #0
+    mov     x1, x10
+    mov     x2, x25
+    bl      sys_read
+    cmp     x0, #0
+    b.le    .Lchat_done
+    add     x10, x10, x0
+    sub     x25, x25, x0
+    b       .Lsrv_read_prm
+.Lsrv_prm_done:
+    address x9, server_prmbuf
+    strb    wzr, [x9, x24]
+    /* setup globals */
+    address x8, g_system
+    cbz     x23, .Lsrv_nosys
+    address x9, server_sysbuf
+    str     x9, [x8]
+    b       .Lsrv_sys_set
+.Lsrv_nosys:
+    str     xzr, [x8]
+.Lsrv_sys_set:
+    address x8, g_in_think
+    str     xzr, [x8]
+    address x8, g_think_count
+    str     xzr, [x8]
+    /* reset model state */
+    address x20, g_ctx
+    mov     x0, x20
+    bl      qwen35_reset_state
+    /* tokenize prompt */
+    address x20, g_ctx
+    address x21, server_prmbuf
+    address x19, prompt
+    mov     x0, x20
+    mov     x1, x21
+    mov     x2, x19
+    mov     x3, xzr
+    bl      text_prompt
+    cbz     x0, .Lsrv_bad
+    mov     x23, x0                 /* prompt_len */
+    address x8, g_init_prompt_len
+    str     x23, [x8]
+    add     x21, x23, x22
+    sub     x21, x21, #1
+    /* validate context */
+    ldr     x8, [x20, #CTX_MAX_SEQ]
+    cmp     x21, x8
+    b.hi    .Lsrv_bad
+    ldr     x24, [x20, #CTX_VOCAB_SIZE]
+    mov     x25, xzr
+.Lsrv_validate:
+    cmp     x25, x23
+    b.hs    .Lsrv_val_done
+    ldr     w0, [x19, x25, lsl #2]
+    cmp     x0, x24
+    b.hs    .Lsrv_bad
+    add     x25, x25, #1
+    b       .Lsrv_validate
+.Lsrv_val_done:
+    mrs     x0, cntvct_el0
+    address x1, time_t0
+    str     x0, [x1]
+    mrs     x0, cntfrq_el0
+    address x1, time_freq
+    str     x0, [x1]
+    mov     x25, xzr
+    mov     x26, xzr
+    b       .Lprefill
+.Lsrv_bad:
+    mov     x0, #1
+    address x1, server_eor
+    bl      write_cstr
+    b       .Lserver_wait
+
 .Lchat_done:
     bl      model_free
     mov     x0, xzr
@@ -1198,6 +1380,7 @@ max_think_opt: .asciz "--max-think-tokens"
 no_think_opt: .asciz "--no-think"
 think_opt:    .asciz "--think"
 chat_opt:     .asciz "--chat"
+server_opt:   .asciz "--server"
     .ifdef TEXT
 prompt_opt: .asciz "-p"
 raw_opt:    .asciz "--raw"
@@ -1216,6 +1399,7 @@ chat_reset: .asciz "/reset"
 chat_stats: .asciz "/stats"
 chat_reset_msg: .asciz "[reset]\n"
 chat_ctx_full: .asciz "\n[chat] context full, exiting\n"
+server_eor: .asciz "\n@@EOR\n"
 stats_lbl: .asciz "[stats] tokens="
 stats_pos_lbl: .asciz " pos="
 stats_max_lbl: .asciz " max_prompt="
@@ -1246,6 +1430,12 @@ prompt:
     .space MAX_PROMPT_TOKENS * 4
 chat_in:
     .space 4096
+server_hdrbuf:
+    .space 128
+server_sysbuf:
+    .space 8192
+server_prmbuf:
+    .space 16384
     .balign 8
 time_t0: .quad 0
 time_t1: .quad 0
@@ -1260,6 +1450,8 @@ g_think_count: .quad 0      /* counter */
 g_in_think: .quad 0         /* state */
     .globl g_chat
 g_chat: .quad 0             /* multi-turn chat mode */
+    .globl g_server
+g_server: .quad 0           /* persistent server mode */
 g_init_prompt_len: .quad 0
     .globl g_think
 g_think: .quad 0            /* opt-in: allow thinking */

@@ -83,6 +83,102 @@ def _run(cmd: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
+
+
+_SERVER_LOCK = threading.Lock()
+_SERVER_PROC: subprocess.Popen[bytes] | None = None
+_SERVER_MODEL: str | None = None
+
+
+def _server_enabled() -> bool:
+    v = os.environ.get("ASM_LLM_SERVER", "1").strip().lower()
+    return v not in {"0", "false", "no", "off"}
+
+
+def _server_cmd(model_path: str) -> list[str]:
+    bin_path = os.environ.get("ASM_LLM_BIN", DEFAULT_BIN)
+    threads = _env_int("ASM_LLM_THREADS", 2, 1, 4)
+    nice_n = _env_int("ASM_LLM_NICE", 10, 0, 19)
+    return ["nice", "-n", str(nice_n), bin_path, "-m", model_path, "--server", "--no-think", "-n", "128", "-t", str(threads)]
+
+
+def _kill_server_locked() -> None:
+    global _SERVER_PROC, _SERVER_MODEL
+    p = _SERVER_PROC
+    _SERVER_PROC = None
+    _SERVER_MODEL = None
+    if p is None:
+        return
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except Exception:
+        try:
+            p.kill()
+        except Exception:
+            pass
+    try:
+        p.wait(timeout=2)
+    except Exception:
+        pass
+
+
+def _ensure_server(model_path: str) -> subprocess.Popen[bytes]:
+    global _SERVER_PROC, _SERVER_MODEL
+    p = _SERVER_PROC
+    if p is not None and p.poll() is None and _SERVER_MODEL == model_path:
+        return p
+    _kill_server_locked()
+    cmd = _server_cmd(model_path)
+    _SERVER_PROC = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    _SERVER_MODEL = model_path
+    return _SERVER_PROC
+
+
+def _server_request(model_path: str, prompt: str, system: str, max_tokens: int, temp_hundredths: int, timeout_s: int) -> str:
+    prompt_b = prompt.encode("utf-8", errors="replace")
+    system_b = system.encode("utf-8", errors="replace")
+    header = f"{max_tokens} {temp_hundredths} {len(system_b)} {len(prompt_b)}\n".encode("ascii")
+    deadline = time.time() + timeout_s
+    with _SERVER_LOCK:
+        p = _ensure_server(model_path)
+        assert p.stdin is not None and p.stdout is not None
+        try:
+            p.stdin.write(header + system_b + prompt_b)
+            p.stdin.flush()
+        except Exception:
+            _kill_server_locked()
+            p = _ensure_server(model_path)
+            assert p.stdin is not None and p.stdout is not None
+            p.stdin.write(header + system_b + prompt_b)
+            p.stdin.flush()
+        out = bytearray()
+        while True:
+            if time.time() > deadline:
+                _kill_server_locked()
+                raise subprocess.TimeoutExpired(["asm-llm-server"], timeout_s, output=out.decode("utf-8", errors="replace"))
+            try:
+                chunk = os.read(p.stdout.fileno(), 4096)
+            except Exception:
+                chunk = b""
+            if not chunk:
+                rc = p.poll()
+                err = b""
+                try:
+                    if p.stderr:
+                        err = os.read(p.stderr.fileno(), 65536) or b""
+                except Exception:
+                    pass
+                _kill_server_locked()
+                raise RuntimeError((err.decode("utf-8", errors="replace") or f"server exited rc={rc}").strip())
+            out.extend(chunk)
+            if out.endswith(b"\n@@EOR\n") or out == b"@@EOR\n":
+                break
+        if out.endswith(b"\n@@EOR\n"):
+            out = out[:-7]
+        elif out == b"@@EOR\n":
+            out = out[:-6]
+        return out.decode("utf-8", errors="replace")
+
 def _content_to_text(content: Any) -> str:
     if content is None:
         return ""
@@ -424,6 +520,8 @@ def _build_request(body: dict[str, Any]) -> dict[str, Any]:
         "timeout_s": timeout_s,
         "max_tokens": max_tokens,
         "model": model,
+        "model_path": model_path,
+        "temp_hundredths": temp_hundredths,
         "tools": tools,
         "prompt": prompt,
         "system": system,
@@ -433,14 +531,27 @@ def _build_request(body: dict[str, Any]) -> dict[str, Any]:
 def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
     req = _build_request(body)
     t0 = time.time()
-    p = _run(req["cmd"], timeout=req["timeout_s"])
+    stderr = ""
+    if _server_enabled():
+        try:
+            answer = _server_request(req["model_path"], req["prompt"], req["system"], req["max_tokens"], req["temp_hundredths"], req["timeout_s"]).strip("\n")
+        except Exception:
+            p = _run(req["cmd"], timeout=req["timeout_s"])
+            if p.returncode != 0:
+                msg = ((p.stderr or "") + "\n" + (p.stdout or "")).strip() or f"exit {p.returncode}"
+                raise RuntimeError(msg)
+            answer = (p.stdout or "").strip("\n")
+            stderr = p.stderr or ""
+    else:
+        p = _run(req["cmd"], timeout=req["timeout_s"])
+        if p.returncode != 0:
+            msg = ((p.stderr or "") + "\n" + (p.stdout or "")).strip() or f"exit {p.returncode}"
+            raise RuntimeError(msg)
+        answer = (p.stdout or "").strip("\n")
+        stderr = p.stderr or ""
     elapsed_ms = int((time.time() - t0) * 1000)
-    if p.returncode != 0:
-        msg = ((p.stderr or "") + "\n" + (p.stdout or "")).strip() or f"exit {p.returncode}"
-        raise RuntimeError(msg)
 
-    answer = (p.stdout or "").strip("\n")
-    usage = _metrics(p.stderr)
+    usage = _metrics(stderr)
     completion_tokens = usage.get("decode_tokens")
     prompt_tokens = usage.get("prompt_tokens")
     finish_reason = "stop"
@@ -559,6 +670,27 @@ class Handler(BaseHTTPRequestHandler):
         rid = f"chatcmpl-asmllm-{int(t0 * 1000)}"
         created = int(t0)
         model = req["model"]
+        if _server_enabled():
+            try:
+                answer = _server_request(req["model_path"], req["prompt"], req["system"], req["max_tokens"], req["temp_hundredths"], req["timeout_s"])
+            except Exception:
+                answer = None
+            if answer is not None:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(self._sse_chunk(rid, created, model, {"role": "assistant", "content": ""}, None))
+                if answer:
+                    self.wfile.write(self._sse_chunk(rid, created, model, {"content": answer}, None))
+                self.wfile.write(self._sse_chunk(rid, created, model, {}, "stop"))
+                self.wfile.write(b"data: [DONE]\n\n")
+                try:
+                    self.wfile.flush()
+                except Exception:
+                    pass
+                return
         p = subprocess.Popen(
             req["cmd"],
             stdout=subprocess.PIPE,
