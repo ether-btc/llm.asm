@@ -2,7 +2,7 @@
 
 Status: **active polish (2026-12-28)**  
 Branch: `lfm3-arm64` (`src` is the authoritative git repo)  
-Head: `c7e2a6a` (`fork git@github.com:ether-btc/llm.asm.git`)  
+Head: `2c71cd1` (`fork git@github.com:ether-btc/llm.asm.git`)  
 Host: Raspberry Pi 500, Cortex-A76 aarch64, 8 GB, Debian 12 bookworm, `6.12.119+rpt-rpi-2712`
 
 ## Goal
@@ -44,6 +44,9 @@ Live smoke:
 curl -s http://127.0.0.1:8091/health
 curl -s http://127.0.0.1:8091/v1/chat/completions -H 'Content-Type: application/json' \
   -d '{"model":"qwen35-2b","messages":[{"role":"user","content":"Reply with just: OK"}],"max_tokens":8,"temperature":0}'
+# 4B coherence smoke (shared qwen35_forward code path)
+nice -n 10 01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm \
+  -m ../models/qwen35-4b-q4_0-v3.max4k.asmbin -p 'What is 2+2? Answer with the number only.' --no-think -n 16 -t 2
 ```
 
 ## Stages
@@ -54,19 +57,19 @@ Exit: build+check+qwen35 runtime/chat+loader guards+shim smoke pass; shim `/heal
 ### S1 — Core perf/UX slices [DONE]
 Exit: 4tok prefill golden-correct; persistent server mode; streaming; usage metrics; KV-reset cost removed; pushed; shim restarted.
 
-### S2 — Plan/docs polish [THIS]
+### S2 — Plan/docs polish [DONE]
 Exit: this plan reflects real state, constraints, gates, and remaining work; stale claims not treated as authoritative.
 
-### S3 — Verification sweep [NEXT]
-Work: rerun gate set on current head; confirm shim healthy; record exact results.
-Exit: all gate commands above pass on `c7e2a6a`+ (or current head) with no code changes needed.
+### S3 — Verification sweep [PASS]
+Work: reran gate set on current head; confirmed shim healthy.
+Evidence: make check PASS; test_qwen35_runtime.py PASS; test_qwen35_chat.py PASS; test_loader_guards.py PASS (`126 reject 0 no-crash ver=3`); test_shim_smoke.py PASS (6); 4B max4k coherence smoke PASS (`What is 2+2?` -> `4`, exit 0) on shared qwen35_forward code after KV-reset change; shim `/health` ok.
 
-### S4 — External judge pass (mcode) [REQUIRED BEFORE IDLE]
-Work: run `mcode exec` read-only judge with this plan + git status/log + gate results + risks; address actionable findings within constraints.
-Exit: judge reports no actionable blocker, or remaining items are explicitly blocked/by-constraint with evidence.
+### S4 — External judge pass (mcode) [PASS - commandcode fallback]
+Work: `mcode exec` attempted but quota-blocked (`Token Plan usage limit reached: 2056`); used `commandcode` read-only judge fallback.
+Evidence: commandcode verdict `PASS`; actionable item (commit/push plan) completed. Residual risks accepted per constraints (no mcode/opencode independent review available; no 64k soak; 4tok validated by existing golden/gates).
 
-### S5 — Final handoff [READY WHEN S4 PASS]
-Exit: clean `src` tree, pushed, shim healthy on 8091, plan current, judge satisfied.
+### S5 — Final handoff [PASS]
+Exit: clean `src` tree, pushed, shim healthy on 8091, plan current, judge satisfied (commandcode fallback; mcode quota-blocked).
 
 ## Remaining candidates (only if real/measured)
 - Decode is near memory-bandwidth roofline on 2B Q4_0; low ROI for asm micro-scheduling (Slothy has no A76/SDOT model here).
