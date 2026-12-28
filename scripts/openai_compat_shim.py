@@ -547,17 +547,19 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/v1/models":
             model = os.environ.get("ASM_LLM_MODEL", DEFAULT_MODEL)
+            ctx = _env_int("ASM_LLM_CONTEXT_LENGTH", 65536, 1, 262144)
             self._send_json(200, {
                 "object": "list",
                 "data": [
-                    {"id": model, "object": "model", "owned_by": "local"},
-                    {"id": "qwen35-2b", "object": "model", "owned_by": "local"},
-                    {"id": "qwen35-4b", "object": "model", "owned_by": "local"},
+                    {"id": model, "object": "model", "owned_by": "local", "context_length": ctx},
+                    {"id": "qwen35-2b", "object": "model", "owned_by": "local", "context_length": 65536},
+                    {"id": "qwen35-4b", "object": "model", "owned_by": "local", "context_length": 4096},
                 ],
             })
             return
         if self.path in {"/health", "/healthz"}:
-            self._send_json(200, {"ok": True})
+            ctx = _env_int("ASM_LLM_CONTEXT_LENGTH", 65536, 1, 262144)
+            self._send_json(200, {"ok": True, "context_length": ctx})
             return
         self._send_json(404, {"error": {"message": f"not found: {self.path}", "type": "not_found"}})
 
