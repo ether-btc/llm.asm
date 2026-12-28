@@ -879,18 +879,20 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/v1/models":
             model = os.environ.get("ASM_LLM_MODEL", DEFAULT_MODEL)
             ctx = _env_int("ASM_LLM_CONTEXT_LENGTH", 65536, 1, 262144)
+            threads = _env_int("ASM_LLM_THREADS", 2, 1, 4)
             self._send_json(200, {
                 "object": "list",
                 "data": [
-                    {"id": model, "object": "model", "owned_by": "local", "context_length": ctx},
-                    {"id": "qwen35-2b", "object": "model", "owned_by": "local", "context_length": 65536},
-                    {"id": "qwen35-4b", "object": "model", "owned_by": "local", "context_length": 4096},
+                    {"id": model, "object": "model", "owned_by": "local", "context_length": ctx, "threads": threads},
+                    {"id": "qwen35-2b", "object": "model", "owned_by": "local", "context_length": 65536, "threads": threads},
+                    {"id": "qwen35-4b", "object": "model", "owned_by": "local", "context_length": 4096, "threads": threads},
                 ],
             })
             return
         if self.path in {"/health", "/healthz"}:
             ctx = _env_int("ASM_LLM_CONTEXT_LENGTH", 65536, 1, 262144)
-            self._send_json(200, {"ok": True, "context_length": ctx})
+            threads = _env_int("ASM_LLM_THREADS", 2, 1, 4)
+            self._send_json(200, {"ok": True, "context_length": ctx, "threads": threads, "server_mode": _server_enabled()})
             return
         self._send_json(404, {"error": {"message": f"not found: {self.path}", "type": "not_found"}})
 
