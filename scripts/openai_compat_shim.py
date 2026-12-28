@@ -25,6 +25,7 @@ Environment:
   ASM_LLM_HOST     default: 127.0.0.1
   ASM_LLM_PORT     default: 8091
   ASM_LLM_PROMPT_CHARS default: 4000 (prompt budget before compaction)
+  ASM_LLM_WARMUP   default: 0 (1 = background posix_fadvise(WILLNEED) bin+model at startup)
   ASM_LLM_DEBUG    default: 0 (1 = prompt sizes + tracebacks on stderr)
 """
 from __future__ import annotations
@@ -723,6 +724,21 @@ def main() -> None:
     print(f"asm-llm OpenAI shim listening on http://{host}:{port}/v1", flush=True)
     print(f"  bin={os.environ.get('ASM_LLM_BIN', DEFAULT_BIN)}", flush=True)
     print(f"  model={os.environ.get('ASM_LLM_MODEL', DEFAULT_MODEL)}", flush=True)
+    if os.environ.get("ASM_LLM_WARMUP", "0") == "1":
+        def _warm() -> None:
+            for pth in (os.environ.get("ASM_LLM_BIN", DEFAULT_BIN), os.environ.get("ASM_LLM_MODEL", DEFAULT_MODEL)):
+                try:
+                    fd = os.open(pth, os.O_RDONLY)
+                    try:
+                        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_WILLNEED)
+                    finally:
+                        os.close(fd)
+                    if DEBUG:
+                        sys.stderr.write(f"[shim] warmup hinted: {pth}\n")
+                except Exception as e:
+                    if DEBUG:
+                        sys.stderr.write(f"[shim] warmup skip {pth}: {e}\n")
+        threading.Thread(target=_warm, daemon=True, name="asmllm-warmup").start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
