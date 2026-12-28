@@ -1344,6 +1344,9 @@ qwen35_forward:
     mov     x29, sp
     /* expects x19=ctx, x26=layer_meta */
     /* qkv+gate proj: mixed = W_proj(xn), M=q_dim+kv_dim+kv_dim+q_dim */
+    adrp    x9, q35_skip_qkvz
+    ldr     x9, [x9, :lo12:q35_skip_qkvz]
+    cbnz    x9, .qf_full_skip_qkvz
     ldr     x0, [x19, #Q35_CTX_BUF_XN]
     ldr     w1, [x19, #CTX_DIM]
     ldr     x2, [x19, #Q35_CTX_WORK_A]
@@ -1391,6 +1394,7 @@ qwen35_forward:
     ldr     x1, [x19, #Q35_CTX_BUF_GATE]
     ldr     w2, [x19, #Q35_CTX_Q_DIM]
     bl      .qf_copy_f32
+.qf_full_skip_qkvz:
 
     /* QK norm */
     ldr     x26, [x29, #64] /* can't rely on stack; reload */
@@ -1724,6 +1728,9 @@ qwen35_forward:
     ldr     x26, [x9, #QF_LP]
 
     /* mixed = W_qkvz(xn) -> [qkv(conv_ch) | z(z_dim)] */
+    adrp    x9, q35_skip_qkvz
+    ldr     x9, [x9, :lo12:q35_skip_qkvz]
+    cbnz    x9, .qf_delta_skip_qkvz
     ldr     x0, [x19, #Q35_CTX_BUF_XN]
     ldr     w1, [x19, #CTX_DIM]
     ldr     x2, [x19, #Q35_CTX_WORK_A]
@@ -1748,6 +1755,7 @@ qwen35_forward:
     ldr     x1, [x19, #Q35_CTX_BUF_Z]
     ldr     w2, [x19, #Q35_CTX_Z_DIM]
     bl      .qf_copy_f32
+.qf_delta_skip_qkvz:
 
     /* compute a,b via f32 matmuls: a = W_a @ xn, b = W_b @ xn */
     /* W_a is slot 11: f32 [n_v, dim] row-major; W_b slot 10 */
@@ -2214,3 +2222,4 @@ q35_buf_up1:  .quad 0
     .globl q35_buf_tmp1
 q35_buf_tmp1: .quad 0
 q35_skip_outproj: .quad 0
+q35_skip_qkvz: .quad 0
