@@ -1,0 +1,29 @@
+=== ik_llama.cpp ===
+8a618637240ea5ccc8094817c0a8a030f2c74895
+8a61863 json-schema-to-grammar : fix integer minimum/maximum bounds (#3364)
+=== llm.asm ===
+d0cde3f4d20df5f96e7c47ab9f7d9ab36efd7c73
+d0cde3f docs: add internal Qwen3.5 arm64 accomplishment account
+=== qwen35 model ===
+51cb917d3aec0718d3b19104f64b3ca635d2f9c6421f72d5e6cbb439c33604d6  /mnt/usb32/omp-work/llm-asm-lfm3/models/qwen35-2b-q4_0-v3.max64k.asmbin
+=== raon model ===
+90e9ea83613626457c1249bb85e8d8471dd8874e62b4fa707d40c96737d764b6  /home/hermes-pi/models/raon/raon-1-nano-Q4_K_M.gguf
+=== qwen35 binary ===
+0c2dd4070a07227bafacde9c0cd4a11a21568116cee581b4335c498e22fee4a8  /mnt/usb32/omp-work/llm-asm-lfm3/src/01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm
+=== llama-bench version ===
+version: 1 (8a61863)
+built with cc (Debian 12.2.0-14+deb12u1) 12.2.0 for aarch64-linux-gnu
+=== llama-cli version ===
+version: 1 (8a61863)
+built with cc (Debian 12.2.0-14+deb12u1) 12.2.0 for aarch64-linux-gnu
+=== build flags ===
+CMAKE_BUILD_TYPE:STRING=Release
+CMAKE_CXX_FLAGS:STRING=
+CMAKE_C_FLAGS:STRING=
+GGML_NATIVE:BOOL=ON
+=== raon model meta ===
+-rw-r--r-- 1 hermes-pi hermes-pi 2.0G Dec 28 17:51 /home/hermes-pi/models/raon/raon-1-nano-Q4_K_M.gguf
+=== qwen model meta ===
+-rw-r--r-- 1 hermes-pi hermes-pi 1.3G Dec 28 00:03 /mnt/usb32/omp-work/llm-asm-lfm3/models/qwen35-2b-q4_0-v3.max64k.asmbin
+=== qwen bin ===
+-rwxr-xr-x 1 hermes-pi hermes-pi 121K Dec 28 14:58 /mnt/usb32/omp-work/llm-asm-lfm3/src/01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm

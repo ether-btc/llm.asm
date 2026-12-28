@@ -1,0 +1,302 @@
+{
+  "meta": {
+    "title": "Raon-1-nano (ik_llama.cpp) vs Qwen3.5-2B (llm.asm) on Raspberry Pi 500",
+    "date_utc": "2026-12-28",
+    "bench_window_utc": "2026-12-28T17:17:22Z/2026-12-28T17:38:48Z",
+    "machine_readable": true,
+    "notes": "Throughput/latency/resource system comparison; NOT a model-quality comparison. Different models, quants, tokenizers, runtimes."
+  },
+  "system": {
+    "board": "Raspberry Pi 500 Rev 1.0",
+    "cpu": "Cortex-A76 r4p1 aarch64, 4 cores",
+    "max_freq_mhz": 2400,
+    "governor": "performance",
+    "ram_kib": 8256432,
+    "swap_kib": 12582888,
+    "os": "Debian GNU/Linux 12 (bookworm)",
+    "kernel": "6.12.119+rpt-rpi-2712",
+    "compiler": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0",
+    "cmake": "3.25.1",
+    "throttled": "0x0",
+    "temp_c_pre": 46.3,
+    "temp_c_post_raon": 50.7,
+    "temp_c_post_llm_asm": 49.6
+  },
+  "artifacts": {
+    "raon_model": {
+      "name": "KRAFTON/Raon-1-nano-gguf raon-1-nano-Q4_K_M.gguf",
+      "url": "https://huggingface.co/KRAFTON/Raon-1-nano-gguf/blob/main/raon-1-nano-Q4_K_M.gguf",
+      "sha256": "90e9ea83613626457c1249bb85e8d8471dd8874e62b4fa707d40c96737d764b6",
+      "size_bytes": 2082677632,
+      "quant": "Q4_K_M",
+      "params_reported_by_llama_bench": 3155977264,
+      "model_size_reported_by_llama_bench": 2097383104,
+      "architecture": "raon1nano (hybrid RDA+GatedMLA, 18+6 layers, 259840 vocab)"
+    },
+    "qwen_model": {
+      "name": "qwen35-2b-q4_0-v3.max64k.asmbin",
+      "sha256": "51cb917d3aec0718d3b19104f64b3ca635d2f9c6421f72d5e6cbb439c33604d6",
+      "size_bytes": 1395864371,
+      "quant": "Q4_0 v3 asmbin",
+      "context": "max64k"
+    },
+    "ik_llama_cpp": {
+      "url": "https://github.com/ikawrakow/ik_llama.cpp",
+      "commit": "8a618637240ea5ccc8094817c0a8a030f2c74895",
+      "commit_subject": "json-schema-to-grammar : fix integer minimum/maximum bounds (#3364)",
+      "build": {
+        "type": "Release",
+        "GGML_NATIVE": "ON",
+        "targets": [
+          "llama-bench",
+          "llama-cli"
+        ]
+      }
+    },
+    "llm_asm": {
+      "path": "/mnt/usb32/omp-work/llm-asm-lfm3/src",
+      "commit": "d0cde3f4d20df5f96e7c47ab9f7d9ab36efd7c73",
+      "binary": "01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm",
+      "binary_sha256": "0c2dd4070a07227bafacde9c0cd4a11a21568116cee581b4335c498e22fee4a8",
+      "build_flags": [
+        "DOTPROD=1",
+        "THREADS=1",
+        "PREFILL=1",
+        "TEXT=1"
+      ]
+    }
+  },
+  "method": {
+    "threads": 4,
+    "governor": "performance",
+    "warmup": "llama-bench default warmup; llm.asm 1 warmup run discarded",
+    "repeats": 5,
+    "raon_command": "./build/bin/llama-bench -m raon-1-nano-Q4_K_M.gguf -t 4 -p 128,512,1024 -n 128 -r 5 -o json",
+    "llm_asm_command": "bench_llm_asm.py --threads 4 --prompt-tokens 128 512 1024 --n-gen 128 --repeats 5 --warmup 1",
+    "rss_measurement": "/usr/bin/time -v on small generation (separate run)"
+  },
+  "results": {
+    "raon_ik_llama_cpp": {
+      "pp": {
+        "128": {
+          "mean_tok_s": 50.858904,
+          "median_tok_s": 51.2479,
+          "min": 45.993,
+          "max": 54.65,
+          "stdev": 3.100485,
+          "samples_tok_s": [
+            51.2921,
+            51.2479,
+            54.65,
+            45.993,
+            51.1116
+          ]
+        },
+        "512": {
+          "mean_tok_s": 53.145748,
+          "median_tok_s": 52.4652,
+          "min": 50.4268,
+          "max": 55.555,
+          "stdev": 2.112079,
+          "samples_tok_s": [
+            54.9997,
+            50.4268,
+            52.2821,
+            52.4652,
+            55.555
+          ]
+        },
+        "1024": {
+          "mean_tok_s": 48.773174,
+          "median_tok_s": 50.8499,
+          "min": 36.1341,
+          "max": 53.6781,
+          "stdev": 7.184187,
+          "samples_tok_s": [
+            53.6781,
+            52.6813,
+            50.5224,
+            36.1341,
+            50.8499
+          ],
+          "note": "one outlier 36.13 tok/s"
+        }
+      },
+      "tg": {
+        "128": {
+          "mean_tok_s": 6.14348,
+          "median_tok_s": 6.59052,
+          "min": 4.15923,
+          "max": 6.92293,
+          "stdev": 1.13716,
+          "samples_tok_s": [
+            6.59052,
+            6.92293,
+            6.78768,
+            6.25704,
+            4.15923
+          ],
+          "note": "one outlier 4.16 tok/s; n_prompt=0 in llama-bench test"
+        }
+      },
+      "peak_rss_kb": 2214432
+    },
+    "qwen35_2b_llm_asm": {
+      "pp": {
+        "128": {
+          "n": 5,
+          "mean": 16.564939017492563,
+          "median": 16.833245660178854,
+          "min": 14.809672567395578,
+          "max": 18.104667609618105,
+          "stdev": 1.2481617634397864
+        },
+        "512": {
+          "n": 5,
+          "mean": 13.88452381228664,
+          "median": 14.263825045270927,
+          "min": 12.22015370662084,
+          "max": 14.683950900539175,
+          "stdev": 0.9775161308686767
+        },
+        "1024": {
+          "n": 5,
+          "mean": 12.998079074179785,
+          "median": 13.072729825994816,
+          "min": 12.188880027615433,
+          "max": 13.510839017825337,
+          "stdev": 0.49360651521261956
+        }
+      },
+      "tg": {
+        "128": {
+          "n": 5,
+          "mean": 5.973841021043436,
+          "median": 6.077295603456461,
+          "min": 5.367326400536733,
+          "max": 6.2426843542723365,
+          "stdev": 0.3460572615752304
+        },
+        "512": {
+          "n": 5,
+          "mean": 5.3209975450877245,
+          "median": 5.51438910908151,
+          "min": 4.687271129339388,
+          "max": 5.71326548830566,
+          "stdev": 0.41442712253180003
+        },
+        "1024": {
+          "n": 5,
+          "mean": 5.342294119276579,
+          "median": 5.328227115680806,
+          "min": 5.196914332115306,
+          "max": 5.457258580260073,
+          "stdev": 0.10654658890994519
+        }
+      },
+      "prefill_ms": {
+        "128": {
+          "n": 5,
+          "mean": 7763.2,
+          "median": 7604,
+          "min": 7070,
+          "max": 8643,
+          "stdev": 599.0448230307979
+        },
+        "512": {
+          "n": 5,
+          "mean": 37034.4,
+          "median": 35895,
+          "min": 34868,
+          "max": 41898,
+          "stdev": 2822.0097979985826
+        },
+        "1024": {
+          "n": 5,
+          "mean": 78874.8,
+          "median": 78331,
+          "min": 75791,
+          "max": 84011,
+          "stdev": 3093.2221388060702
+        }
+      },
+      "decode_ms": {
+        "128": {
+          "n": 5,
+          "mean": 21488.8,
+          "median": 21062,
+          "min": 20504,
+          "max": 23848,
+          "stdev": 1339.3809017602125
+        },
+        "512": {
+          "n": 5,
+          "mean": 24179.4,
+          "median": 23212,
+          "min": 22404,
+          "max": 27308,
+          "stdev": 1988.8802880012663
+        },
+        "1024": {
+          "n": 5,
+          "mean": 23967.4,
+          "median": 24023,
+          "min": 23455,
+          "max": 24630,
+          "stdev": 479.88884129556504
+        }
+      },
+      "peak_rss_kb": 1307696,
+      "notes": {
+        "pp512_source": "rerun with offset=10000 token IDs (original 1..512 sequence caused early EOS after 7 decode tokens; original pp mean was 14.56 tok/s, decode invalid)",
+        "harness": "fresh process per run, warm page cache; PREFILL_MS/DECODE_MS are internal timers"
+      }
+    }
+  },
+  "sanity": {
+    "raon_chat_template": {
+      "prompt": "<|im_start|>user\\nExplain zero-copy mmap in 2 sentences.<|im_end|>\\n<|im_start|>assistant\\n<think>\\n",
+      "command": "llama-cli -m raon-1-nano-Q4_K_M.gguf -t 4 -c 4096 -n 256 --temp 0.1 -p <chatml prompt>",
+      "result": "coherent (brief reasoning line + 2-sentence answer about mmap avoiding data copy/overhead). Post-hoc run was slow (0.78 tok/s decode) due to high system load (~7.4) at time of sanity check; benchmark numbers were measured under recorded lower-load conditions.",
+      "artifact": "bench/raon-vs-qwen35/raon-chat-sanity-clean.txt",
+      "note": "Clean prompt file (no ZWSP). Earlier sanity files (raon-chat-sanity*.txt) used a prompt string that accidentally contained a ZWSP in <think>; model still generated coherent output. Final clean run confirmed coherent ChatML generation."
+    },
+    "llm_asm_chat": {
+      "command": "asm-llm -m qwen35-2b-q4_0-v3.max64k.asmbin -p 'Hello' -n 8 -t 4",
+      "result": "coherent ('Hello! How can I help you today')"
+    }
+  },
+  "caveats": [
+    "Not a model-quality comparison.",
+    "Different model architectures/param counts/tokenizers (Raon 3.1B total / ~1.6B effective, 259k vocab, RDA+MLA; Qwen3.5-2B, 151k vocab).",
+    "Different quantization (Q4_K_M vs Q4_0).",
+    "Different runtimes (general GGUF engine with Raon-specific opts vs purpose-built pure-ASM ARM64 engine).",
+    "Token/sec not directly comparable across tokenizers.",
+    "llama-bench in-process; llm.asm per-invocation (warm cache).",
+    "Raon pp1024 and tg128 each have one outlier; no throttling observed.",
+    "Single host/session; repeat on cold idle boot for publication."
+  ],
+  "files": [
+    "summary.md",
+    "summary.json",
+    "METHODOLOGY.md",
+    "bench_llm_asm.py",
+    "system.txt",
+    "versions.txt",
+    "pre_bench_state.txt",
+    "post_raon_state.txt",
+    "post_llm_asm_state.txt",
+    "raon-llama-bench.json",
+    "raon-llama-bench.stderr",
+    "llm-asm-results.json",
+    "llm-asm-results-512-rerun.json",
+    "raon-chat-sanity.txt",
+    "raon-chat-sanity2.txt",
+    "raon-sanity.stderr",
+    "raon-sanity2.txt",
+    "raon-rss.time.txt",
+    "llm-asm-rss.time.txt",
+    "raon-chat-sanity-clean.txt",
+    "raon-chat-sanity-clean.stderr"
+  ]
+}

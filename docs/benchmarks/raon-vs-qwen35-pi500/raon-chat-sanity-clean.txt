@@ -1,0 +1,8 @@
+user
+Explain zero-copy mmap in 2 sentences.
+assistant
+
+We need 2 sentences.
+
+
+Zero-copy mmap allows the operating system to map memory directly into a process's address space without copying the data, preserving the original buffer. This optimization reduces memory overhead and improves performance by eliminating copy steps.

@@ -1,0 +1,245 @@
+Log start
+main: build = 1 (8a61863)
+main: built with cc (Debian 12.2.0-14+deb12u1) 12.2.0 for aarch64-linux-gnu
+main: seed  = 1798479914
+CPU: using device CPU - 1262 MiB free
+llama_model_loader: loaded meta data with 43 key-value pairs and 497 tensors from /home/hermes-pi/models/raon/raon-1-nano-Q4_K_M.gguf (version GGUF V3 (latest))
+llama_model_loader: Dumping metadata keys/values. Note: KV overrides do not apply in this output.
+llama_model_loader: - kv   0:                       general.architecture str              = raon1nano
+llama_model_loader: - kv   1:                               general.type str              = model
+llama_model_loader: - kv   2:                               general.name str              = Raon-1 nano
+llama_model_loader: - kv   3:                         general.size_label str              = 3.1B
+llama_model_loader: - kv   4:                            general.license str              = apache-2.0
+llama_model_loader: - kv   5:                               general.tags arr[str,2]       = ["raon", "text-generation"]
+llama_model_loader: - kv   6:                      raon1nano.block_count u32              = 24
+llama_model_loader: - kv   7:                   raon1nano.context_length u32              = 262144
+llama_model_loader: - kv   8:                 raon1nano.embedding_length u32              = 1536
+llama_model_loader: - kv   9:              raon1nano.feed_forward_length u32              = 6144
+llama_model_loader: - kv  10:             raon1nano.attention.head_count arr[i32,24]      = [16, 16, 16, 32, 16, 16, 16, 32, 16, ...
+llama_model_loader: - kv  11: raon1nano.attention.layer_norm_rms_epsilon f32              = 0.000001
+llama_model_loader: - kv  12:             raon1nano.attention.key_length u32              = 576
+llama_model_loader: - kv  13:           raon1nano.attention.value_length u32              = 512
+llama_model_loader: - kv  14:                       raon1nano.vocab_size u32              = 259840
+llama_model_loader: - kv  15:          raon1nano.attention.head_count_kv arr[i32,24]      = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, ...
+llama_model_loader: - kv  16:                  raon1nano.ssm.conv_kernel u32              = 4
+llama_model_loader: - kv  17:               raon1nano.ssm.time_step_rank u32              = 128
+llama_model_loader: - kv  18:                     raon1nano.kda.head_dim u32              = 128
+llama_model_loader: - kv  19:             raon1nano.kda.gate_lower_bound f32              = -5.000000
+llama_model_loader: - kv  20:            raon1nano.attention.q_lora_rank u32              = 512
+llama_model_loader: - kv  21:           raon1nano.attention.kv_lora_rank u32              = 512
+llama_model_loader: - kv  22:             raon1nano.rope.dimension_count u32              = 64
+llama_model_loader: - kv  23:         raon1nano.attention.key_length_mla u32              = 192
+llama_model_loader: - kv  24:       raon1nano.attention.value_length_mla u32              = 128
+llama_model_loader: - kv  25: raon1nano.attention.latent_norm_rms_epsilon f32              = 0.000001
+llama_model_loader: - kv  26: raon1nano.embedding_length_per_layer_input u32              = 256
+llama_model_loader: - kv  27:           raon1nano.hyper_connection.count u32              = 4
+llama_model_loader: - kv  28:         raon1nano.hyper_connection.epsilon f32              = 0.000010
+llama_model_loader: - kv  29:       raon1nano.hyper_connection.magnitude f32              = 1.000000
+llama_model_loader: - kv  30:                       tokenizer.ggml.model str              = gpt2
+llama_model_loader: - kv  31:                         tokenizer.ggml.pre str              = raon
+llama_model_loader: - kv  32:                      tokenizer.ggml.tokens arr[str,259840]  = ["Ā", "ā", "Ă", "ă", "Ą", "ą", ...
+llama_model_loader: - kv  33:                  tokenizer.ggml.token_type arr[i32,259840]  = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, ...
+llama_model_loader: - kv  34:                      tokenizer.ggml.merges arr[str,258944]  = ["Ġ Ġ", "ĠĠ ĠĠ", "Ġ t", "i n",...
+llama_model_loader: - kv  35:                tokenizer.ggml.eos_token_id u32              = 259202
+llama_model_loader: - kv  36:            tokenizer.ggml.padding_token_id u32              = 259200
+llama_model_loader: - kv  37:               tokenizer.ggml.add_bos_token bool             = false
+llama_model_loader: - kv  38:               tokenizer.ggml.add_eos_token bool             = false
+llama_model_loader: - kv  39:                    tokenizer.chat_template str              = {#- Text-only ChatML SFT protocol for...
+llama_model_loader: - kv  40:              tokenizer.ggml.normalizer.nfc bool             = true
+llama_model_loader: - kv  41:               general.quantization_version u32              = 2
+llama_model_loader: - kv  42:                          general.file_type u32              = 15
+llama_model_loader: - type  f32:  236 tensors
+llama_model_loader: - type  f16:   85 tensors
+llama_model_loader: - type q8_0:   36 tensors
+llama_model_loader: - type q4_K:   85 tensors
+llama_model_loader: - type q6_K:   55 tensors
+load: 0 unused tokens
+load: printing all EOG tokens:
+load:   - 259200 ('<|endoftext|>')
+load:   - 259202 ('<|im_end|>')
+load:   - 259210 ('<|fim_pad|>')
+load:   - 259211 ('<|repo_name|>')
+load:   - 259212 ('<|file_sep|>')
+load: special tokens cache size = 640
+load: token to piece cache size = 2.3302 MB
+llm_load_print_meta: format           = GGUF V3 (latest)
+llm_load_print_meta: arch             = raon1nano
+llm_load_print_meta: n_ctx_train      = 262144
+llm_load_print_meta: n_embd           = 1536
+llm_load_print_meta: n_layer          = 24
+llm_load_print_meta: n_head           = [16, 16, 16, 32, 16, 16, 16, 32, 16, 16, 16, 32, 16, 16, 16, 32, 16, 16, 16, 32, 16, 16, 16, 32]
+llm_load_print_meta: n_head_kv        = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]
+llm_load_print_meta: n_rot            = 64
+llm_load_print_meta: n_swa            = 0
+llm_load_print_meta: n_swa_pattern    = 1
+llm_load_print_meta: n_embd_head_k    = 576
+llm_load_print_meta: n_embd_head_v    = 512
+llm_load_print_meta: n_gqa            = [0, 0, 0, 32, 0, 0, 0, 32, 0, 0, 0, 32, 0, 0, 0, 32, 0, 0, 0, 32, 0, 0, 0, 32]
+llm_load_print_meta: n_embd_k_gqa     = [0, 0, 0, 576, 0, 0, 0, 576, 0, 0, 0, 576, 0, 0, 0, 576, 0, 0, 0, 576, 0, 0, 0, 576]
+llm_load_print_meta: n_embd_v_gqa     = [0, 0, 0, 512, 0, 0, 0, 512, 0, 0, 0, 512, 0, 0, 0, 512, 0, 0, 0, 512, 0, 0, 0, 512]
+llm_load_print_meta: f_norm_eps       = 0.0e+00
+llm_load_print_meta: f_norm_rms_eps   = 1.0e-06
+llm_load_print_meta: f_clamp_kqv      = 0.0e+00
+llm_load_print_meta: f_max_alibi_bias = 0.0e+00
+llm_load_print_meta: f_logit_scale    = 0.0e+00
+llm_load_print_meta: n_ff             = 6144
+llm_load_print_meta: n_expert         = 0
+llm_load_print_meta: n_expert_used    = 0
+llm_load_print_meta: causal attn      = 1
+llm_load_print_meta: pooling type     = 0
+llm_load_print_meta: rope type        = -1
+llm_load_print_meta: rope scaling     = linear
+llm_load_print_meta: freq_base_train  = 10000.0
+llm_load_print_meta: freq_scale_train = 1
+llm_load_print_meta: n_ctx_orig_yarn  = 262144
+llm_load_print_meta: rope_finetuned   = unknown
+llm_load_print_meta: ssm_d_conv       = 4
+llm_load_print_meta: ssm_d_inner      = 2048
+llm_load_print_meta: ssm_d_state      = 128
+llm_load_print_meta: ssm_dt_rank      = 16
+llm_load_print_meta: ssm_n_group      = 16
+llm_load_print_meta: model type       = ?B
+llm_load_print_meta: model ftype      = Q4_K - Medium
+llm_load_print_meta: model params     = 3.131 B
+llm_load_print_meta: model size       = 1.928 GiB (5.291 BPW) 
+llm_load_print_meta: general.name     = Raon-1 nano
+llm_load_print_meta: n_layer_dense_lead   = 24
+llm_load_print_meta: n_lora_q             = 512
+llm_load_print_meta: n_lora_kv            = 512
+llm_load_print_meta: n_ff_exp             = 0
+llm_load_print_meta: n_expert_shared      = 0
+llm_load_print_meta: expert_weights_scale = 0.0
+llm_load_print_meta: expert_weights_norm  = 0
+llm_load_print_meta: expert_gating_func   = softmax
+llm_load_print_meta: rope_yarn_log_mul    = 0.0000
+print_info: vocab type            = BPE
+print_info: n_vocab               = 259840
+print_info: n_merges              = 258944
+print_info: BOS token             = 11 'ċ'
+print_info: EOS token             = 259202 '<|im_end|>'
+print_info: EOT token             = 259202 '<|im_end|>'
+print_info: PAD token             = 259200 '<|endoftext|>'
+print_info: LF token              = 10 'Ċ'
+print_info: FIM PRE token         = 259207 '<|fim_prefix|>'
+print_info: FIM SUF token         = 259209 '<|fim_suffix|>'
+print_info: FIM MID token         = 259208 '<|fim_middle|>'
+print_info: FIM PAD token         = 259210 '<|fim_pad|>'
+print_info: FIM REP token         = 259211 '<|repo_name|>'
+print_info: FIM SEP token         = 259212 '<|file_sep|>'
+print_info: EOG token             = 259200 '<|endoftext|>'
+print_info: EOG token             = 259202 '<|im_end|>'
+print_info: EOG token             = 259210 '<|fim_pad|>'
+print_info: EOG token             = 259211 '<|repo_name|>'
+print_info: EOG token             = 259212 '<|file_sep|>'
+print_info: max token length      = 256
+======================================= HAVE_FANCY_SIMD is NOT defined
+------------------- Layer sizes:
+Layer  0:     32.45,      1.07,     33.52       33.00  MiB
+Layer  1:     32.45,      1.07,     33.52       33.00  MiB
+Layer  2:     32.45,      1.07,     33.52       33.00  MiB
+Layer  3:     57.57,      0.56,     58.13       33.00  MiB
+Layer  4:     30.13,      1.07,     31.20       33.00  MiB
+Layer  5:     32.45,      1.07,     33.52       33.00  MiB
+Layer  6:     30.13,      1.07,     31.20       33.00  MiB
+Layer  7:     57.57,      0.56,     58.13       33.00  MiB
+Layer  8:     32.45,      1.07,     33.52       33.00  MiB
+Layer  9:     30.13,      1.07,     31.20       33.00  MiB
+Layer 10:     30.13,      1.07,     31.20       33.00  MiB
+Layer 11:     59.89,      0.56,     60.45       33.00  MiB
+Layer 12:     30.13,      1.07,     31.20       33.00  MiB
+Layer 13:     30.13,      1.07,     31.20       33.00  MiB
+Layer 14:     32.45,      1.07,     33.52       33.00  MiB
+Layer 15:     57.57,      0.56,     58.13       33.00  MiB
+Layer 16:     30.13,      1.07,     31.20       33.00  MiB
+Layer 17:     32.45,      1.07,     33.52       33.00  MiB
+Layer 18:     30.13,      1.07,     31.20       33.00  MiB
+Layer 19:     57.57,      0.56,     58.13       33.00  MiB
+Layer 20:     32.45,      1.07,     33.52       33.00  MiB
+Layer 21:     32.45,      1.07,     33.52       33.00  MiB
+Layer 22:     32.45,      1.07,     33.52       33.00  MiB
+Layer 23:     59.89,      0.56,     60.45       33.00  MiB
+Layer 24:   1186.64,    474.50,   1661.14 MiB (output layer)
+--------------------------------------------------------------------------
+Total   :    915.58,    497.14,   1412.72 MiB
+Memory required for model tensors + cache: 2599 MiB
+Memory available on all devices - compute: 112 MiB
+llm_load_tensors: ggml ctx size =    0.23 MiB
+llm_load_tensors:        CPU buffer size =  1974.72 MiB (total of 1 resident buffers)
+...........................................
+============ llm_prepare_mla: need to compute 6 wkv_b tensors
+Computed blk.3.attn_kv_b.weight as 512 x 8192 of type q8_0 and stored in buffer CPU
+Computed blk.7.attn_kv_b.weight as 512 x 8192 of type q8_0 and stored in buffer CPU
+Computed blk.11.attn_kv_b.weight as 512 x 8192 of type q8_0 and stored in buffer CPU
+Computed blk.15.attn_kv_b.weight as 512 x 8192 of type q8_0 and stored in buffer CPU
+Computed blk.19.attn_kv_b.weight as 512 x 8192 of type q8_0 and stored in buffer CPU
+Computed blk.23.attn_kv_b.weight as 512 x 8192 of type q8_0 and stored in buffer CPU
+llama_init_from_model: n_ctx         = 512
+llama_init_from_model: n_batch       = 512
+llama_init_from_model: n_ubatch      = 512
+llama_init_from_model: flash_attn    = 1
+llama_init_from_model: mla_attn      = 3
+llama_init_from_model: attn_max_b    = 256
+llama_init_from_model: fused_moe     = 1
+llama_init_from_model: grouped er    = 0
+llama_init_from_model: fused_up_gate = 1
+llama_init_from_model: fused_mmad    = 1
+llama_init_from_model: rope_cache    = 0
+llama_init_from_model: graph_reuse   = 1
+llama_init_from_model: feod          = 0
+llama_init_from_model: k_cache_hadam = 0
+llama_init_from_model: v_cache_hadam = 0
+llama_init_from_model: split_mode_graph_scheduling = 0
+llama_init_from_model: reduce_type   = f16
+llama_init_from_model: sched_async   = 0
+llama_init_from_model: ser           = -1, 0
+llama_init_from_model: freq_base     = 10000.0
+llama_init_from_model: freq_scale    = 1
+llama_kv_cache_init:        CPU KV buffer size =    22.64 MiB
+llama_init_from_model: KV self size  =    3.38 MiB, c^KV (f16):    3.38 MiB, kv^T: not used
+llama_init_from_model:        CPU  output buffer size =     0.99 MiB
+llama_init_from_model:        CPU compute buffer size =   510.50 MiB
+llama_init_from_model: graph nodes  = 3006
+llama_init_from_model: graph splits = 1
+llama_init_from_model: enabling only_active_experts scheduling
+main: warning: context shift is not supported by this model or context, it will be disabled
+
+system_info: n_threads = 4 / 4 | AVX = 0 | AVX_VNNI = 0 | AVX2 = 0 | AVX512 = 0 | AVX512_VBMI = 0 | AVX512_VNNI = 0 | AVX512_BF16 = 0 | FMA = 0 | NEON = 1 | SVE = 0 | ARM_FMA = 1 | F16C = 0 | FP16_VA = 1 | WASM_SIMD = 0 | SSE3 = 0 | SSSE3 = 0 | VSX = 0 | MATMUL_INT8 = 0 | 
+sampling: 
+	repeat_last_n = 64, repeat_penalty = 1.000, frequency_penalty = 0.000, presence_penalty = 0.000
+	top_k = 40, tfs_z = 1.000, top_p = 0.950, min_p = 0.050, typical_p = 1.000, temp = 0.000
+	mirostat = 0, mirostat_lr = 0.100, mirostat_ent = 5.000
+	xtc_probability = 0.000, xtc_threshold = 1.000, top_n_sigma = 0.000
+	adaptive_target = -1.00, adaptive_decay = 0.90
+sampling order: 
+CFG -> Penalties -> dry -> top_k -> tfs_z -> typical_p -> top_p -> min_p -> xtc -> top_n_sigma -> temperature -> adaptive_p 
+generate: n_ctx = 512, n_batch = 2048, n_predict = 8, n_keep = 0
+
+
+
+main: prompt eval time =     140.32 ms /     1 tokens (  140.32 ms per token,     7.13 tokens per second)
+main:        eval time =    1022.23 ms /     8 tokens (  127.78 ms per token,     7.83 tokens per second)
+main:       total time =    1162.55 ms /     9 tokens
+Log end
+	Command being timed: "/home/hermes-pi/src/ik_llama.cpp-raon/build/bin/llama-cli -m /home/hermes-pi/models/raon/raon-1-nano-Q4_K_M.gguf -t 4 -n 8 -p Hello -c 512 --temp 0"
+	User time (seconds): 6.00
+	System time (seconds): 0.12
+	Percent of CPU this job got: 179%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:03.40
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 2214432
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 54
+	Minor (reclaiming a frame) page faults: 49787
+	Voluntary context switches: 2977
+	Involuntary context switches: 3459
+	Swaps: 0
+	File system inputs: 41264
+	File system outputs: 128
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 16384
+	Exit status: 0
