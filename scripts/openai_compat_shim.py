@@ -4,6 +4,11 @@
 Purpose: let Hermes (or any OpenAI-compatible client) call local asm-llm as
 an OpenAI chat model. Minimal, stdlib-only, single-request-per-process.
 
+Hermes (REQUIRED flag):
+  hermes chat --provider custom --base-url http://127.0.0.1:8091/v1 --api-key local -m qwen35-2b ...
+  --base-url only applies with --provider custom. Without it Hermes may resolve
+  the model via a cloud provider and silently fall back (contaminated "success").
+
 Endpoints:
   GET  /v1/models
   POST /v1/chat/completions   (streaming and non-streaming, tool calling)

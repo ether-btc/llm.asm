@@ -71,9 +71,14 @@ Bandwidth ceiling (sanity): 1.24 GiB/token * 10 GB/s ≈ 124 ms/tok decode floor
 - `src/scripts/openai_compat_shim.py`: `/health`, `/v1/models`, `POST /v1/chat/completions` (stream + non-stream), OpenAI `tools`/`tool_choice`/`tool_calls`/`role=tool` translation, SSE tool_call deltas, prompt compaction for small-context models (preserves tool schema/MUST-call tail), `ASM_LLM_DEBUG` gated logs, `SO_REUSEADDR`, default port 8091.
 - Aliases: `qwen35-2b -> max64k`, `qwen35-4b -> max4k`.
 - `ed76ef9` advertises `context_length` in `/health` and `/v1/models` (`ASM_LLM_CONTEXT_LENGTH` default 65536; qwen35-2b=65536, qwen35-4b=4096).
-- Hermes verified: `hermes chat --base-url http://127.0.0.1:8091/v1 --api-key local -m qwen35-2b -q "Reply with just: OK" --oneshot --quiet` => `OK`.
-- Real tool loop verified (post-compaction fix): terminal tool dispatched/executed/result returned; grounded stdout `HERMES_TOOL_OK`.
-- Live smoke after restart: `/health` OK with context_length; plain completion `OK`; tool_choice required returned valid `terminal` tool_call (`echo HERMES_TOOL_OK`).
+- **SUPERSEDED (verification defect, 2026-12-28):** the two Hermes-agent claims below were recorded without `--provider custom`; `hermes chat --base-url` applies only with `--provider custom`. Without it Hermes resolved `qwen35-2b` via the anthropic wire and silently fell back. Fallback tell (stderr): `Model fallback: qwen35-2b via anthropic could not respond (provider failure: HTTP 404: not found: /v1/messages); using claude-sonnet-5-6 via anthropic.` The `OK` / `HERMES_TOOL_OK` outputs from those runs cannot be attributed to local 2B.
+  - ~~Hermes verified: `hermes chat --base-url http://127.0.0.1:8091/v1 --api-key local -m qwen35-2b -q "Reply with just: OK" --oneshot --quiet` => `OK`.~~
+  - ~~Real tool loop verified (post-compaction fix): terminal tool dispatched/executed/result returned; grounded stdout `HERMES_TOOL_OK`.~~
+- **Corrected verification (2026-12-28, `--provider custom` required):**
+  - Oneshot (local shim, no fallback tell): `hermes chat --provider custom --base-url http://127.0.0.1:8091/v1 --api-key local -m qwen35-2b -q "Reply with just: OK" --oneshot --quiet` => `OK` (stderr: harmless onnxruntime DRM probe warning only; no `Model fallback` / no `provider retry wait`).
+  - Agent tool loop (coordinator reverification, corrected flags): `hermes chat --provider custom --base-url http://127.0.0.1:8091/v1 --api-key local -m qwen35-2b -q '<terminal-tool task>' --oneshot` executed terminal `echo HERMES_TOOL_OK`, exit 0; duration 2m08s; 4 messages (1 user, 2 tool calls); no fallback line. API-level tool_call also confirmed (`tool_choice=required` -> `get_weather` tool_call, `finish_reason=tool_calls`, prompt_tokens=152 completion_tokens=13 prefill_ms=13218/12872 decode_ms=1925/1915).
+  - Fail-closed guard: `scripts/verify_hermes_toolloop.sh` (runs corrected command; exits nonzero on `Model fallback` / `provider retry wait` / missing grounded output). Rerun this session: PASS (no fallback tell, exit 0, `HERMES_TOOL_OK` present); model echoed command as text (0 tool calls) in that run — no-fallback confirmed, weaker than coordinator's executed-tool proof.
+- Live shim API smoke after restart (direct HTTP, not Hermes agent): `/health` OK with `context_length`; plain completion `OK`; `tool_choice=required` returned valid `terminal` tool_call (`echo HERMES_TOOL_OK`).
 
 ### 2.4 LFM3 deprecation
 - `501adc0` removed `.mcp.json`, `src/scripts/ask_lfm3.sh`, `src/scripts/lfm3_mcp_server.py`, `src/scripts/test_lfm3_delegate.py`; updated LFM3 docs to deprecated; deleted LFM3 model files.
@@ -92,6 +97,8 @@ make -C 01-qwen3-inference/arm64 DOTPROD=1 THREADS=1 TEXT=1 PREFILL=1 check
 python3 scripts/test_qwen35_runtime.py 01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm
 python3 scripts/test_qwen35_chat.py 01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm
 python3 scripts/test_shim_smoke.py
+# fail-closed Hermes agent loop (requires running shim + hermes; rejects silent fallback):
+bash scripts/verify_hermes_toolloop.sh http://127.0.0.1:8091/v1 qwen35-2b
 ```
 
 Golden: `GEN_TOKENS:9419,1017,0` for prompt tokens from `scripts/qwen35/golden_2b.json`.
