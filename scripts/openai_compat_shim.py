@@ -88,6 +88,8 @@ def _run(cmd: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
 _SERVER_LOCK = threading.Lock()
 _SERVER_PROC: subprocess.Popen[bytes] | None = None
 _SERVER_MODEL: str | None = None
+_SERVER_METRICS: dict[str, int] = {}
+_SERVER_METRICS_LOCK = threading.Lock()
 
 
 def _server_enabled() -> bool:
@@ -122,6 +124,25 @@ def _kill_server_locked() -> None:
         pass
 
 
+def _drain_server_stderr(p: subprocess.Popen[bytes]) -> None:
+    try:
+        assert p.stderr is not None
+        while True:
+            line = p.stderr.readline()
+            if not line:
+                break
+            try:
+                text = line.decode("utf-8", errors="replace")
+            except Exception:
+                continue
+            m = _metrics(text)
+            if m:
+                with _SERVER_METRICS_LOCK:
+                    _SERVER_METRICS.update(m)
+    except Exception:
+        pass
+
+
 def _ensure_server(model_path: str) -> subprocess.Popen[bytes]:
     global _SERVER_PROC, _SERVER_MODEL
     p = _SERVER_PROC
@@ -131,6 +152,8 @@ def _ensure_server(model_path: str) -> subprocess.Popen[bytes]:
     cmd = _server_cmd(model_path)
     _SERVER_PROC = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     _SERVER_MODEL = model_path
+    t = threading.Thread(target=_drain_server_stderr, args=(_SERVER_PROC,), daemon=True)
+    t.start()
     return _SERVER_PROC
 
 
@@ -549,9 +572,25 @@ def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
     req = _build_request(body)
     t0 = time.time()
     stderr = ""
+    server_used = False
     if _server_enabled():
         try:
+            with _SERVER_METRICS_LOCK:
+                _SERVER_METRICS.clear()
             answer = _server_request(req["model_path"], req["prompt"], req["system"], req["max_tokens"], req["temp_hundredths"], req["timeout_s"]).strip("\n")
+            server_used = True
+            # stderr drain thread may lag slightly behind stdout EOR
+            for _ in range(20):
+                with _SERVER_METRICS_LOCK:
+                    after = dict(_SERVER_METRICS)
+                if after.get("decode_tokens") is not None:
+                    break
+                time.sleep(0.05)
+            else:
+                with _SERVER_METRICS_LOCK:
+                    after = dict(_SERVER_METRICS)
+            usage = after
+            stderr = ""
         except Exception:
             p = _run(req["cmd"], timeout=req["timeout_s"])
             if p.returncode != 0:
@@ -559,6 +598,7 @@ def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
                 raise RuntimeError(msg)
             answer = (p.stdout or "").strip("\n")
             stderr = p.stderr or ""
+            usage = _metrics(stderr)
     else:
         p = _run(req["cmd"], timeout=req["timeout_s"])
         if p.returncode != 0:
@@ -566,9 +606,8 @@ def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
             raise RuntimeError(msg)
         answer = (p.stdout or "").strip("\n")
         stderr = p.stderr or ""
+        usage = _metrics(stderr)
     elapsed_ms = int((time.time() - t0) * 1000)
-
-    usage = _metrics(stderr)
     completion_tokens = usage.get("decode_tokens")
     prompt_tokens = usage.get("prompt_tokens")
     finish_reason = "stop"
