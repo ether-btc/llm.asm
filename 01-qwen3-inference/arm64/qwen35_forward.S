@@ -278,6 +278,26 @@ qwen35_model_init:
     mov     x10, x27; add x27, x27, x9; str x10, [x19, #Q35_CTX_WORK_A]
     mov     x10, x27; add x27, x27, x9; str x10, [x19, #Q35_CTX_WORK_B]
 
+    /* 2tok scratch: x1,xn1,tmp1 (dim f32), up1 (2*hidden f32) */
+    uxtw    x9, w23
+    lsl     x9, x9, #2
+    add     x9, x9, #63
+    and     x9, x9, #-64
+    mov     x10, x27; add x27, x27, x9
+    adrp    x11, q35_buf_x1; add x11, x11, :lo12:q35_buf_x1; str x10, [x11]
+    mov     x10, x27; add x27, x27, x9
+    adrp    x11, q35_buf_xn1; add x11, x11, :lo12:q35_buf_xn1; str x10, [x11]
+    mov     x10, x27; add x27, x27, x9
+    adrp    x11, q35_buf_tmp1; add x11, x11, :lo12:q35_buf_tmp1; str x10, [x11]
+    ldr     w9, [x20, #HDR_HIDDEN_DIM]
+    lsl     w9, w9, #1
+    uxtw    x9, w9
+    lsl     x9, x9, #2
+    add     x9, x9, #63
+    and     x9, x9, #-64
+    mov     x10, x27; add x27, x27, x9
+    adrp    x11, q35_buf_up1; add x11, x11, :lo12:q35_buf_up1; str x10, [x11]
+
     /* layer meta */
     uxtw    x9, w24
     mov     x10, #Q35_LM_SIZE
@@ -371,6 +391,10 @@ qwen35_model_init:
     ldr     x9, [x19, #Q35_CTX_WORK_A]; add x9, x0, x9; str x9, [x19, #Q35_CTX_WORK_A]
     ldr     x9, [x19, #Q35_CTX_WORK_B]; add x9, x0, x9; str x9, [x19, #Q35_CTX_WORK_B]
     ldr     x9, [x19, #Q35_CTX_LAYER_META]; add x9, x0, x9; str x9, [x19, #Q35_CTX_LAYER_META]
+    adrp    x11, q35_buf_x1;   add x11, x11, :lo12:q35_buf_x1;   ldr x9, [x11]; add x9, x0, x9; str x9, [x11]
+    adrp    x11, q35_buf_xn1;  add x11, x11, :lo12:q35_buf_xn1;  ldr x9, [x11]; add x9, x0, x9; str x9, [x11]
+    adrp    x11, q35_buf_tmp1; add x11, x11, :lo12:q35_buf_tmp1; ldr x9, [x11]; add x9, x0, x9; str x9, [x11]
+    adrp    x11, q35_buf_up1;  add x11, x11, :lo12:q35_buf_up1;  ldr x9, [x11]; add x9, x0, x9; str x9, [x11]
 
     /* per-layer state: walk descriptor table */
     ldr     x28, [x20, #V3_HDR_OFF_LAYER_TABLE]
@@ -611,31 +635,133 @@ qwen35_model_init:
     .set QF_EPS,  152
 .global qwen35_forward_2tok
 qwen35_forward_2tok:
-    stp     x29, x30, [sp, #-64]!
+    stp     x29, x30, [sp, #-256]!
     stp     x19, x20, [sp, #16]
     stp     x21, x22, [sp, #32]
-    str     x23, [sp, #48]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    stp     x27, x28, [sp, #80]
+    mov     x29, sp
     mov     x19, x0
     mov     w20, w1                         /* tok0 */
-    mov     x21, x2                         /* pos */
-    mov     w22, w3                         /* compute_logits for tok1 */
-    mov     w23, w4                         /* tok1 */
-    /* tok0 */
-    mov     x0, x19
-    mov     w1, w20
-    mov     x2, x21
-    mov     x3, xzr
-    bl      qwen35_forward
-    /* tok1 */
-    mov     x0, x19
-    mov     w1, w23
-    add     x2, x21, #1
-    mov     w3, w22
-    bl      qwen35_forward
-    ldr     x23, [sp, #48]
+    str     x2, [sp, #QF_POS]
+    str     x3, [sp, #QF_LOG]               /* compute_logits for tok1 */
+    str     x4, [sp, #176]                  /* tok1 */
+    ldr     x9, [x19, #CTX_MMAP_BASE]
+    str     x9, [sp, #QF_BASE]
+    ldr     w9, [x19, #CTX_DIM]
+    str     x9, [sp, #QF_DIM]
+    ldr     w9, [x19, #CTX_N_LAYERS]
+    str     x9, [sp, #QF_NL]
+    ldr     x9, [sp, #QF_BASE]
+    ldr     w9, [x9, #HDR_RMS_EPS]
+    str     w9, [sp, #QF_EPS]
+    ldr     x9, [sp, #QF_POS]
+    add     x9, x9, #1
+    str     x9, [sp, #192]                  /* pos+1 */
+
+    /* embed tok0 -> BUF_X */
+    ldr     x23, [x19, #Q35_CTX_BUF_X]
+    ldr     x25, [sp, #QF_BASE]
+    ldr     x10, [x25, #HDR_OFF_EMBED]
+    add     x10, x25, x10
+    ldr     w11, [x19, #CTX_DIM]
+    lsr     w12, w11, #5
+    lsl     w12, w12, #1
+    add     w12, w11, w12
+    umaddl  x0, w20, w12, x10
+    mov     x1, x23
+    mov     w2, w11
+    mov     w3, #1
+    bl      dequant_row_q8_0
+    /* embed tok1 -> q35_buf_x1 */
+    ldr     w20, [sp, #176]
+    adrp    x1, q35_buf_x1; add x1, x1, :lo12:q35_buf_x1; ldr x1, [x1]
+    ldr     x25, [sp, #QF_BASE]
+    ldr     x10, [x25, #HDR_OFF_EMBED]
+    add     x10, x25, x10
+    ldr     w11, [x19, #CTX_DIM]
+    lsr     w12, w11, #5
+    lsl     w12, w12, #1
+    add     w12, w11, w12
+    umaddl  x0, w20, w12, x10
+    mov     w2, w11
+    mov     w3, #1
+    bl      dequant_row_q8_0
+
+    /* layer loop */
+    mov     x27, xzr
+    str     x27, [sp, #QF_LI]
+.qf2_layer_loop:
+    ldr     x27, [sp, #QF_LI]
+    ldr     x9, [sp, #QF_NL]
+    cmp     x27, x9
+    b.hs    .qf2_layers_done
+    mov     x10, #Q35_LM_SIZE
+    mul     x10, x27, x10
+    ldr     x26, [x19, #Q35_CTX_LAYER_META]
+    add     x26, x26, x10
+    str     x26, [sp, #QF_LP]
+
+    /* tok0 attn (pos) */
+    bl      .qf_layer_attn_body
+    /* tok1 attn (pos+1): swap in X1/XN1 */
+    bl      .qf_swap_x_x1
+    ldr     x9, [sp, #192]; str x9, [sp, #QF_POS]
+    ldr     x26, [sp, #QF_LP]
+    bl      .qf_layer_attn_body
+    /* swap back: BUF_X=tok0, X1=tok1 */
+    bl      .qf_swap_x_x1
+    ldr     x9, [sp, #192]; sub x9, x9, #1; str x9, [sp, #QF_POS]
+    ldr     x26, [sp, #QF_LP]
+
+    /* batched MLP */
+    bl      .qf_layer_mlp_body_2tok
+
+    ldr     x27, [sp, #QF_LI]
+    add     x27, x27, #1
+    str     x27, [sp, #QF_LI]
+    b       .qf2_layer_loop
+
+.qf2_layers_done:
+    /* final norm + logits for tok1 only */
+    ldr     x3, [sp, #QF_LOG]
+    cbz     x3, .qf2_ret
+    /* copy tok1 X -> BUF_X */
+    adrp    x0, q35_buf_x1; add x0, x0, :lo12:q35_buf_x1; ldr x0, [x0]
+    ldr     x1, [x19, #Q35_CTX_BUF_X]
+    ldr     w2, [x19, #CTX_DIM]
+    bl      .qf_copy_f32
+    /* final norm */
+    ldr     x25, [sp, #QF_BASE]
+    ldr     x0, [x19, #Q35_CTX_BUF_XN]
+    ldr     x1, [x19, #Q35_CTX_BUF_X]
+    ldr     x2, [x25, #HDR_OFF_FINAL_NORM]
+    add     x2, x25, x2
+    ldr     w3, [x19, #CTX_DIM]
+    ldr     s0, [x25, #HDR_RMS_EPS]
+    bl      rmsnorm
+    ldr     x0, [x19, #Q35_CTX_BUF_XN]
+    ldr     w1, [x19, #CTX_DIM]
+    ldr     x2, [x19, #Q35_CTX_WORK_A]
+    bl      quantize_x_q8_0
+    ldr     x25, [sp, #QF_BASE]
+    ldr     x0, [x25, #HDR_OFF_EMBED]
+    add     x0, x25, x0
+    ldr     x1, [x19, #Q35_CTX_WORK_A]
+    ldr     x2, [x19, #CTX_BUF_LOGITS]
+    ldr     w3, [x19, #CTX_DIM]
+    mov     x4, xzr
+    ldr     w5, [x19, #CTX_VOCAB_SIZE]
+    mov     x6, #1
+    bl      matmul_q8_0_range
+.qf2_ret:
+    ldp     x27, x28, [sp, #80]
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
     ldp     x21, x22, [sp, #32]
     ldp     x19, x20, [sp, #16]
-    ldp     x29, x30, [sp], #64
+    ldp     x29, x30, [sp], #256
     ret
 
 qwen35_forward:
@@ -687,7 +813,15 @@ qwen35_forward:
     ldr     x26, [x19, #Q35_CTX_LAYER_META]
     add     x26, x26, x10
     str     x26, [sp, #QF_LP]
+    bl      .qf_layer_attn_body
+    bl      .qf_layer_mlp_body
+    ldr     x27, [sp, #QF_LI]
+    add     x27, x27, #1
+    str     x27, [sp, #QF_LI]
+    b       .qf_layer_loop
 
+.qf_layer_attn_body:
+    str     x30, [sp, #160]
     /* in_norm */
     ldr     x0, [x19, #Q35_CTX_BUF_XN]
     ldr     x1, [x19, #Q35_CTX_BUF_X]
@@ -704,6 +838,11 @@ qwen35_forward:
 .qf_do_delta:
     bl      .qf_delta_net
 .qf_after_attn:
+    ldr     x30, [sp, #160]
+    ret
+
+.qf_layer_mlp_body:
+    str     x30, [sp, #160]
     /* post_norm */
     ldr     x26, [sp, #QF_LP]
     ldr     x0, [x19, #Q35_CTX_BUF_XN]
@@ -731,20 +870,7 @@ qwen35_forward:
     /* silu(gate)*up */
     ldr     w4, [x19, #CTX_HIDDEN_DIM]
     ldr     x0, [x19, #Q35_CTX_BUF_UP]
-    uxtw    x1, w4
-    add     x1, x0, x1, lsl #2
-    mov     w2, w4
-1:  cbz     w2, 2f
-    ldr     s0, [x0]
-    ldr     s1, [x1], #4
-    fmov    s16, s0
-    bl      .qf_sigmoid_s0
-    fmul    s0, s16, s2
-    fmul    s0, s0, s1
-    str     s0, [x0], #4
-    sub     w2, w2, #1
-    b       1b
-2:
+    bl      .qf_silu_mul_hidden
     /* down_proj needs quantized gate*up */
     ldr     w1, [x19, #CTX_HIDDEN_DIM]
     ldr     x0, [x19, #Q35_CTX_BUF_UP]
@@ -762,11 +888,130 @@ qwen35_forward:
     ldr     x1, [x19, #Q35_CTX_BUF_TMP]
     ldr     w2, [x19, #CTX_DIM]
     bl      .qf_add_f32
+    ldr     x30, [sp, #160]
+    ret
 
-    ldr     x27, [sp, #QF_LI]
-    add     x27, x27, #1
-    str     x27, [sp, #QF_LI]
-    b       .qf_layer_loop
+.qf_silu_mul_hidden:
+    /* x0=up/gate buf, w4=hidden. silu(gate)*up in place. */
+    str     x30, [sp, #168]
+    uxtw    x1, w4
+    add     x1, x0, x1, lsl #2
+    mov     w2, w4
+1:  cbz     w2, 2f
+    ldr     s0, [x0]
+    ldr     s1, [x1], #4
+    fmov    s16, s0
+    bl      .qf_sigmoid_s0
+    fmul    s0, s16, s2
+    fmul    s0, s0, s1
+    str     s0, [x0], #4
+    sub     w2, w2, #1
+    b       1b
+2:  ldr     x30, [sp, #168]
+    ret
+
+.qf_swap_x_x1:
+    /* swap BUF_X <-> q35_buf_x1, BUF_XN <-> q35_buf_xn1 */
+    ldr     x9, [x19, #Q35_CTX_BUF_X]
+    adrp    x10, q35_buf_x1; add x10, x10, :lo12:q35_buf_x1
+    ldr     x11, [x10]
+    str     x11, [x19, #Q35_CTX_BUF_X]
+    str     x9, [x10]
+    ldr     x9, [x19, #Q35_CTX_BUF_XN]
+    adrp    x10, q35_buf_xn1; add x10, x10, :lo12:q35_buf_xn1
+    ldr     x11, [x10]
+    str     x11, [x19, #Q35_CTX_BUF_XN]
+    str     x9, [x10]
+    ret
+
+.qf_layer_mlp_body_2tok:
+    /* tok0 in BUF_X/XN/UP/TMP/WORK_A, tok1 in q35_buf_x1/xn1/up1/tmp1/WORK_B */
+    str     x30, [sp, #160]
+    /* post_norm tok0 */
+    ldr     x26, [sp, #QF_LP]
+    ldr     x0, [x19, #Q35_CTX_BUF_XN]
+    ldr     x1, [x19, #Q35_CTX_BUF_X]
+    ldr     x2, [x26, #Q35_LM_SLOTS + 1*8]
+    ldr     w3, [x19, #CTX_DIM]
+    ldr     s0, [sp, #QF_EPS]
+    bl      rmsnorm
+    /* post_norm tok1 */
+    ldr     x26, [sp, #QF_LP]
+    adrp    x0, q35_buf_xn1; add x0, x0, :lo12:q35_buf_xn1; ldr x0, [x0]
+    adrp    x1, q35_buf_x1;  add x1, x1, :lo12:q35_buf_x1;  ldr x1, [x1]
+    ldr     x2, [x26, #Q35_LM_SLOTS + 1*8]
+    ldr     w3, [x19, #CTX_DIM]
+    ldr     s0, [sp, #QF_EPS]
+    bl      rmsnorm
+
+    /* quantize tok0 xn -> WORK_A */
+    ldr     x0, [x19, #Q35_CTX_BUF_XN]
+    ldr     w1, [x19, #CTX_DIM]
+    ldr     x2, [x19, #Q35_CTX_WORK_A]
+    bl      quantize_x_q8_0
+    /* quantize tok1 xn -> WORK_B */
+    adrp    x0, q35_buf_xn1; add x0, x0, :lo12:q35_buf_xn1; ldr x0, [x0]
+    ldr     w1, [x19, #CTX_DIM]
+    ldr     x2, [x19, #Q35_CTX_WORK_B]
+    bl      quantize_x_q8_0
+
+    /* gate_up 2tok: M=2*hidden, K=dim */
+    ldr     x26, [sp, #QF_LP]
+    ldr     x0, [x26, #Q35_LM_SLOTS + 4*8]
+    ldr     x1, [x19, #Q35_CTX_WORK_A]
+    ldr     x2, [x19, #Q35_CTX_WORK_B]
+    ldr     x3, [x19, #Q35_CTX_BUF_UP]
+    adrp    x4, q35_buf_up1; add x4, x4, :lo12:q35_buf_up1; ldr x4, [x4]
+    ldr     w5, [x19, #CTX_DIM]
+    mov     x6, xzr
+    ldr     w7, [x19, #CTX_HIDDEN_DIM]
+    lsl     w7, w7, #1
+    bl      matmul_q4_0_2tok_range
+
+    /* silu tok0 */
+    ldr     w4, [x19, #CTX_HIDDEN_DIM]
+    ldr     x0, [x19, #Q35_CTX_BUF_UP]
+    bl      .qf_silu_mul_hidden
+    /* silu tok1 */
+    ldr     w4, [x19, #CTX_HIDDEN_DIM]
+    adrp    x0, q35_buf_up1; add x0, x0, :lo12:q35_buf_up1; ldr x0, [x0]
+    bl      .qf_silu_mul_hidden
+
+    /* quantize tok0 up -> WORK_A */
+    ldr     w1, [x19, #CTX_HIDDEN_DIM]
+    ldr     x0, [x19, #Q35_CTX_BUF_UP]
+    ldr     x2, [x19, #Q35_CTX_WORK_A]
+    bl      quantize_x_q8_0
+    /* quantize tok1 up -> WORK_B */
+    ldr     w1, [x19, #CTX_HIDDEN_DIM]
+    adrp    x0, q35_buf_up1; add x0, x0, :lo12:q35_buf_up1; ldr x0, [x0]
+    ldr     x2, [x19, #Q35_CTX_WORK_B]
+    bl      quantize_x_q8_0
+
+    /* down_proj 2tok */
+    ldr     x26, [sp, #QF_LP]
+    ldr     x0, [x26, #Q35_LM_SLOTS + 5*8]
+    ldr     x1, [x19, #Q35_CTX_WORK_A]
+    ldr     x2, [x19, #Q35_CTX_WORK_B]
+    ldr     x3, [x19, #Q35_CTX_BUF_TMP]
+    adrp    x4, q35_buf_tmp1; add x4, x4, :lo12:q35_buf_tmp1; ldr x4, [x4]
+    ldr     w5, [x19, #CTX_HIDDEN_DIM]
+    mov     x6, xzr
+    ldr     w7, [x19, #CTX_DIM]
+    bl      matmul_q4_0_2tok_range
+
+    /* residual tok0 */
+    ldr     x0, [x19, #Q35_CTX_BUF_X]
+    ldr     x1, [x19, #Q35_CTX_BUF_TMP]
+    ldr     w2, [x19, #CTX_DIM]
+    bl      .qf_add_f32
+    /* residual tok1 */
+    adrp    x0, q35_buf_x1;   add x0, x0, :lo12:q35_buf_x1;   ldr x0, [x0]
+    adrp    x1, q35_buf_tmp1; add x1, x1, :lo12:q35_buf_tmp1; ldr x1, [x1]
+    ldr     w2, [x19, #CTX_DIM]
+    bl      .qf_add_f32
+    ldr     x30, [sp, #160]
+    ret
 
 .qf_layers_done:
     ldr     x25, [sp, #QF_BASE]
@@ -1811,3 +2056,14 @@ qwen35_forward:
 .Lerr_oom_v3:      .asciz "qwen35: arena alloc failed"
 .Lerr_not_impl:    .asciz "qwen35: forward not implemented (P2 scaffold)"
 .text
+
+    .bss
+    .align 3
+    .globl q35_buf_x1
+q35_buf_x1:   .quad 0
+    .globl q35_buf_xn1
+q35_buf_xn1:  .quad 0
+    .globl q35_buf_up1
+q35_buf_up1:  .quad 0
+    .globl q35_buf_tmp1
+q35_buf_tmp1: .quad 0
