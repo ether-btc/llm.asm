@@ -99,7 +99,43 @@ print('PREFILL_MS:1 DECODE_MS:2 DECODE_TOKENS:3 PROMPT_TOKENS:4', file=sys.stder
             args = json.loads(tcs[0]['function']['arguments'])
             assert 'HERMES_TOOL_OK' in args.get('command','')
             print('ok tool_call')
-            print('ok 4 cases')
+
+            # streaming plain text
+            data = json.dumps({'model': fake_model, 'messages': [{'role':'user','content':'Say hi'}], 'stream': True, 'max_tokens': 8}).encode()
+            req = urllib.request.Request(base + '/v1/chat/completions', data=data, method='POST')
+            req.add_header('Content-Type', 'application/json')
+            with urllib.request.urlopen(req, timeout=30) as r:
+                body = r.read().decode()
+            lines = [l for l in body.splitlines() if l.startswith('data: ')]
+            assert any(l == 'data: [DONE]' for l in lines), lines
+            content = ''
+            for l in lines:
+                if l == 'data: [DONE]': continue
+                obj = json.loads(l[6:])
+                delta = obj['choices'][0]['delta']
+                if 'content' in delta and delta['content']:
+                    content += delta['content']
+            assert 'Hello' in content, content
+            print('ok stream')
+
+            # streaming with tools falls back to buffered SSE (tool JSON must be parsed)
+            data = json.dumps({'model': fake_model, 'messages': [{'role':'user','content':'TOOL_DEMO'}], 'stream': True, 'max_tokens': 64, 'tools': [{'type':'function','function':{'name':'terminal','description':'run','parameters':{'type':'object','properties':{'command':{'type':'string'}},'required':['command']}}}]}).encode()
+            req = urllib.request.Request(base + '/v1/chat/completions', data=data, method='POST')
+            req.add_header('Content-Type', 'application/json')
+            with urllib.request.urlopen(req, timeout=30) as r:
+                body = r.read().decode()
+            lines = [l for l in body.splitlines() if l.startswith('data: ')]
+            assert any(l == 'data: [DONE]' for l in lines), lines
+            saw_tool = False
+            for l in lines:
+                if l == 'data: [DONE]': continue
+                obj = json.loads(l[6:])
+                for tc in (obj['choices'][0]['delta'].get('tool_calls') or []):
+                    if tc.get('function',{}).get('name') == 'terminal':
+                        saw_tool = True
+            assert saw_tool, body
+            print('ok stream_tool')
+            print('ok 6 cases')
         finally:
             proc.terminate()
             try: proc.wait(timeout=3)

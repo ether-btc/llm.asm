@@ -10,7 +10,7 @@ Endpoints:
 
 Environment:
   ASM_LLM_BIN      default: ../01-qwen3-inference/arm64/build/dotprod/threads/prefill/text/asm-llm
-  ASM_LLM_MODEL    default: ../../models/qwen35-2b-q4_0-v3.max4k.asmbin
+  ASM_LLM_MODEL    default: ../../models/qwen35-2b-q4_0-v3.max64k.asmbin
   ASM_LLM_THREADS  default: 2
   ASM_LLM_NICE     default: 10
   ASM_LLM_MAX_TOKENS default: 128
@@ -29,6 +29,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -312,12 +313,13 @@ def _extract_tool_call(text: str, tools: Any) -> dict[str, Any] | None:
     return None
 
 
-def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
+def _build_request(body: dict[str, Any]) -> dict[str, Any]:
     model = body.get("model") or os.environ.get("ASM_LLM_MODEL", DEFAULT_MODEL)
     if not isinstance(model, str) or not model:
         raise ValueError("model must be a string")
     tools = body.get("tools")
     tool_choice = body.get("tool_choice")
+
     def _build_prompt(compact: bool, system_max_chars: int, max_parts: int) -> tuple[str, str]:
         prompt, msg_system = _messages_to_prompt(body.get("messages"), tools=tools, compact_tools=compact, system_max_chars=system_max_chars, max_parts=max_parts)
         system = msg_system or os.environ.get("ASM_LLM_SYSTEM", "You are a helpful assistant. Answer briefly and directly.")
@@ -410,8 +412,21 @@ def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
         "-t", str(threads),
         "--temp", str(temp_hundredths),
     ]
+    return {
+        "cmd": cmd,
+        "timeout_s": timeout_s,
+        "max_tokens": max_tokens,
+        "model": model,
+        "tools": tools,
+        "prompt": prompt,
+        "system": system,
+    }
+
+
+def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
+    req = _build_request(body)
     t0 = time.time()
-    p = _run(cmd, timeout=timeout_s)
+    p = _run(req["cmd"], timeout=req["timeout_s"])
     elapsed_ms = int((time.time() - t0) * 1000)
     if p.returncode != 0:
         msg = ((p.stderr or "") + "\n" + (p.stdout or "")).strip() or f"exit {p.returncode}"
@@ -422,10 +437,10 @@ def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
     completion_tokens = usage.get("decode_tokens")
     prompt_tokens = usage.get("prompt_tokens")
     finish_reason = "stop"
-    if completion_tokens is not None and completion_tokens >= max_tokens:
+    if completion_tokens is not None and completion_tokens >= req["max_tokens"]:
         finish_reason = "length"
 
-    tool_call = _extract_tool_call(answer, tools)
+    tool_call = _extract_tool_call(answer, req["tools"])
     if tool_call:
         message = {
             "role": "assistant",
@@ -449,7 +464,7 @@ def _chat_completion(body: dict[str, Any]) -> dict[str, Any]:
         "id": f"chatcmpl-asmllm-{int(t0 * 1000)}",
         "object": "chat.completion",
         "created": int(t0),
-        "model": model,
+        "model": req["model"],
         "choices": [
             {
                 "index": 0,
@@ -478,23 +493,23 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _sse_chunk(self, rid: str, created: int, model: str, delta: dict[str, Any], fr: Any = None) -> bytes:
+        obj = {
+            "id": rid,
+            "object": "chat.completion.chunk",
+            "created": created,
+            "model": model,
+            "choices": [{"index": 0, "delta": delta, "finish_reason": fr}],
+        }
+        return ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8")
+
     def _send_sse(self, resp: dict[str, Any]) -> None:
         choice = resp["choices"][0]
         msg = choice["message"]
         finish_reason = choice.get("finish_reason")
-        created = resp.get("created")
-        model = resp.get("model")
-        rid = resp.get("id")
-
-        def chunk(delta: dict[str, Any], fr: Any = None) -> bytes:
-            obj = {
-                "id": rid,
-                "object": "chat.completion.chunk",
-                "created": created,
-                "model": model,
-                "choices": [{"index": 0, "delta": delta, "finish_reason": fr}],
-            }
-            return ("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8")
+        created = resp.get("created", int(time.time()))
+        model = resp.get("model", "")
+        rid = resp.get("id", "")
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -502,7 +517,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         # role chunk
-        self.wfile.write(chunk({"role": "assistant", "content": ""}, None))
+        self.wfile.write(self._sse_chunk(rid, created, model, {"role": "assistant", "content": ""}, None))
         tool_calls = msg.get("tool_calls")
         if isinstance(tool_calls, list) and tool_calls:
             for i, tc in enumerate(tool_calls):
@@ -518,12 +533,110 @@ class Handler(BaseHTTPRequestHandler):
                         },
                     }]
                 }
-                self.wfile.write(chunk(delta, None))
+                self.wfile.write(self._sse_chunk(rid, created, model, delta, None))
         else:
             content = msg.get("content") or ""
             if content:
-                self.wfile.write(chunk({"content": content}, None))
-        self.wfile.write(chunk({}, finish_reason))
+                self.wfile.write(self._sse_chunk(rid, created, model, {"content": content}, None))
+        self.wfile.write(self._sse_chunk(rid, created, model, {}, finish_reason))
+        self.wfile.write(b"data: [DONE]\n\n")
+        try:
+            self.wfile.flush()
+        except Exception:
+            pass
+
+    def _stream_plain_text(self, body: dict[str, Any]) -> None:
+        """Real token streaming for non-tool requests: pipe engine stdout as SSE deltas."""
+        req = _build_request(body)
+        t0 = time.time()
+        rid = f"chatcmpl-asmllm-{int(t0 * 1000)}"
+        created = int(t0)
+        model = req["model"]
+        p = subprocess.Popen(
+            req["cmd"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        stderr_buf: list[str] = []
+
+        def _drain_err() -> None:
+            try:
+                if p.stderr:
+                    stderr_buf.append(p.stderr.read().decode("utf-8", errors="replace"))
+            except Exception:
+                pass
+
+        err_t = threading.Thread(target=_drain_err, daemon=True)
+        err_t.start()
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(self._sse_chunk(rid, created, model, {"role": "assistant", "content": ""}, None))
+
+        emitted = 0
+        timed_out = False
+        dec = __import__("codecs").getincrementaldecoder("utf-8")("replace")
+        try:
+            assert p.stdout is not None
+            while True:
+                b = p.stdout.read(64)
+                if not b:
+                    tail = dec.decode(b"", final=True)
+                    if tail:
+                        emitted += len(tail)
+                        self.wfile.write(self._sse_chunk(rid, created, model, {"content": tail}, None))
+                    break
+                text = dec.decode(b)
+                if text:
+                    emitted += len(text)
+                    self.wfile.write(self._sse_chunk(rid, created, model, {"content": text}, None))
+                    try:
+                        self.wfile.flush()
+                    except Exception:
+                        break
+            try:
+                p.wait(timeout=max(1, req["timeout_s"] - int(time.time() - t0)))
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                try:
+                    os.killpg(p.pid, signal.SIGTERM)
+                except Exception:
+                    pass
+                try:
+                    p.wait(timeout=2)
+                except Exception:
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except Exception:
+                        pass
+                    p.kill()
+                    p.wait()
+        except Exception:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except Exception:
+                pass
+            try:
+                p.kill()
+            except Exception:
+                pass
+            raise
+        finally:
+            err_t.join(timeout=2)
+
+        stderr = "".join(stderr_buf)
+        usage = _metrics(stderr)
+        finish_reason = "length" if timed_out else "stop"
+        completion_tokens = usage.get("decode_tokens")
+        if completion_tokens is not None and completion_tokens >= req["max_tokens"]:
+            finish_reason = "length"
+        if p.returncode not in (0, None) and not timed_out and emitted == 0:
+            raise RuntimeError((stderr or f"exit {p.returncode}").strip())
+        self.wfile.write(self._sse_chunk(rid, created, model, {}, finish_reason))
         self.wfile.write(b"data: [DONE]\n\n")
         try:
             self.wfile.flush()
@@ -570,11 +683,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = self._read_json()
             stream = bool(body.get("stream"))
-            resp = _chat_completion(body)
-            if stream:
-                self._send_sse(resp)
+            tools = body.get("tools")
+            # Tool-call responses need full buffered output for JSON extraction.
+            if stream and not (isinstance(tools, list) and tools):
+                self._stream_plain_text(body)
             else:
-                self._send_json(200, resp)
+                resp = _chat_completion(body)
+                if stream:
+                    self._send_sse(resp)
+                else:
+                    self._send_json(200, resp)
         except ValueError as e:
             try:
                 sys.stderr.write(f"[shim] 400 {e}\n")
